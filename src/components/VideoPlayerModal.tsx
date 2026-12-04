@@ -290,6 +290,8 @@ export function VideoPlayerModal({
     atMs: 0,
   });
   const seekInPlaceRetriesRef = useRef(0);
+  const mediaProgressAtRef = useRef(0);
+  const seekWatchdogRearmsRef = useRef(0);
   const runSeekAutoHealingRef = useRef<(target: number) => Promise<void>>(
     async () => {}
   );
@@ -1525,6 +1527,7 @@ export function VideoPlayerModal({
     if (!video) return;
     const t = video.currentTime;
     const d = video.duration;
+    mediaProgressAtRef.current = Date.now();
 
     if (!isDraggingSeek && Number.isFinite(t)) {
       setCurrentTime(t);
@@ -1639,41 +1642,54 @@ export function VideoPlayerModal({
       };
 
       // Arm seekWatchdog whenever seeking over remote stream.
-      // Si el servidor no expone rangos, el reintento en sitio no sirve:
-      // se busca otra fuente directo, sin dejar el video clavado.
+      // Mientras el servidor siga mandando datos (progress/timeupdate) el
+      // watchdog se re-arma: los saltos grandes tardan y no estan rotos.
       if (!isBlobOrLocal && hasStartedRef.current) {
         clearSeekWatchdog();
         seekPendingTargetRef.current = targetTime;
         seekAnchorRef.current = { time: fromTime, atMs: Date.now() };
         seekInPlaceRetriesRef.current = limitedByServer ? 1 : 0;
+        seekWatchdogRearmsRef.current = 0;
+        mediaProgressAtRef.current = Date.now();
         const healDelayMs = limitedByServer ? 3500 : 8000;
-        seekWatchdogTimerRef.current = window.setTimeout(() => {
-          const vid = videoRef.current;
-          const bufEnd =
-            vid && vid.buffered && vid.buffered.length > 0
-              ? vid.buffered.end(vid.buffered.length - 1)
-              : 0;
-          const heal = vid
-            ? shouldHealSeek({
-                videoError: Boolean(vid.error),
-                targetTime,
-                currentTime: vid.currentTime,
-                anchorTime: seekAnchorRef.current.time,
-                bufferedEnd: bufEnd,
-                seeking: Boolean(vid.seeking),
-                readyState: vid.readyState,
-              })
-            : true;
-          if (!heal) {
-            // El salto si avanzo o el buffer cubre el destino: no tocar la fuente.
-            seekPendingTargetRef.current = null;
-            void vid?.play().catch(() => {});
-            return;
-          }
-          void runSeekAutoHealing(
-            limitedByServer ? clampedRequested : targetTime
-          );
-        }, healDelayMs);
+        const armWatchdog = (delay: number) => {
+          seekWatchdogTimerRef.current = window.setTimeout(() => {
+            const vid = videoRef.current;
+            const bufEnd =
+              vid && vid.buffered && vid.buffered.length > 0
+                ? vid.buffered.end(vid.buffered.length - 1)
+                : 0;
+            const mediaAlive =
+              Date.now() - mediaProgressAtRef.current < 6000;
+            // Datos llegando o el salto ya tiene destino en buffer: seguir.
+            if (mediaAlive && seekWatchdogRearmsRef.current < 5) {
+              seekWatchdogRearmsRef.current += 1;
+              armWatchdog(5000);
+              return;
+            }
+            const heal = vid
+              ? shouldHealSeek({
+                  videoError: Boolean(vid.error),
+                  targetTime,
+                  currentTime: vid.currentTime,
+                  anchorTime: seekAnchorRef.current.time,
+                  bufferedEnd: bufEnd,
+                  seeking: Boolean(vid.seeking),
+                  readyState: vid.readyState,
+                })
+              : true;
+            if (!heal) {
+              // El salto si avanzo o el buffer cubre el destino: no tocar la fuente.
+              seekPendingTargetRef.current = null;
+              void vid?.play().catch(() => {});
+              return;
+            }
+            void runSeekAutoHealing(
+              limitedByServer ? clampedRequested : targetTime
+            );
+          }, delay);
+        };
+        armWatchdog(healDelayMs);
       }
 
       video.currentTime = targetTime;
@@ -2298,6 +2314,9 @@ export function VideoPlayerModal({
           if (v && !localFileInfo) flushSaveProgress(v.currentTime, v.duration);
         }}
         onTimeUpdate={handleTimeUpdate}
+        onProgress={() => {
+          mediaProgressAtRef.current = Date.now();
+        }}
         onEnded={() => {
           if (isSwappingSource || pendingBlobSwapRef.current) return;
           setIsPlaying(false);
