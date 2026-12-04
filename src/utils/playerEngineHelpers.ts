@@ -176,6 +176,41 @@ export function clampCommitSeekTime(target: number, duration: number): number {
   return Math.min(maxSafe, Math.max(0, target));
 }
 
+export interface SeekHealDecisionInput {
+  /** El elemento <video> quedo en estado de error. */
+  videoError: boolean;
+  /** Posicion a la que se pidio saltar. */
+  targetTime: number;
+  /** Posicion actual del elemento. */
+  currentTime: number;
+  /** Posicion al momento de pedir el salto. */
+  anchorTime: number;
+  /** Fin del buffer disponible. */
+  bufferedEnd: number;
+  /** Reintentos en sitio ya consumidos para este salto. */
+  inPlaceRetries: number;
+}
+
+/**
+ * Decide si un salto realmente necesita cambio de fuente.
+ * Un salto lento no es un salto roto: si el video sigue avanzando,
+ * ya llego cerca del objetivo, o el buffer cubre el destino,
+ * se sigue reproduciendo en la misma fuente.
+ */
+export function shouldHealSeek(params: SeekHealDecisionInput): boolean {
+  if (params.videoError) return true;
+  if (Math.abs(params.currentTime - params.targetTime) <= 2.5) return false;
+  if (params.currentTime > params.anchorTime + 0.5) return false;
+  if (
+    Number.isFinite(params.bufferedEnd) &&
+    params.bufferedEnd >= params.targetTime - 0.5
+  ) {
+    return false;
+  }
+  // Un solo reintento en sitio antes de rotar de servidor.
+  return params.inPlaceRetries >= 1;
+}
+
 export function canBackgroundCacheStream(
   url?: string,
   isHls?: boolean

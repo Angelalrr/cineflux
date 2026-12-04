@@ -62,6 +62,7 @@ import {
   getNextPlaybackAttempt,
   getSafeSeekTarget,
   getUntestedDirectStream,
+  shouldHealSeek,
   type PlaybackAttemptState,
   type SeekRecoveryStage,
   type SubtitleChoice,
@@ -284,6 +285,14 @@ export function VideoPlayerModal({
   const seekTriedStreamIdsRef = useRef<Set<string>>(new Set());
   const seekFreshFetchTriedRef = useRef(false);
   const seekHealingInFlightRef = useRef(false);
+  const seekAnchorRef = useRef<{ time: number; atMs: number }>({
+    time: 0,
+    atMs: 0,
+  });
+  const seekInPlaceRetriesRef = useRef(0);
+  const runSeekAutoHealingRef = useRef<(target: number) => Promise<void>>(
+    async () => {}
+  );
   const activeSourceUrlRef = useRef<string | null>(null);
   const blobUrlRef = useRef<string | null>(null);
   const blobSourceKeyRef = useRef<string | null>(null);
@@ -557,6 +566,8 @@ export function VideoPlayerModal({
     seekTriedStreamIdsRef.current = new Set();
     seekFreshFetchTriedRef.current = false;
     seekHealingInFlightRef.current = false;
+    seekInPlaceRetriesRef.current = 0;
+    seekAnchorRef.current = { time: 0, atMs: 0 };
     seekPendingTargetRef.current = null;
     if (seekWatchdogTimerRef.current !== null) {
       window.clearTimeout(seekWatchdogTimerRef.current);
@@ -799,7 +810,50 @@ export function VideoPlayerModal({
       }
 
       try {
-        // 1. Try another untested direct stream positioned at failedTargetTime
+        const video = videoRef.current;
+        const buffered =
+          video && video.buffered && video.buffered.length > 0
+            ? video.buffered.end(video.buffered.length - 1)
+            : 0;
+        const needsHeal = video
+          ? shouldHealSeek({
+              videoError: Boolean(video.error),
+              targetTime: failedTargetTime,
+              currentTime: video.currentTime,
+              anchorTime: seekAnchorRef.current.time,
+              bufferedEnd: buffered,
+              inPlaceRetries: seekInPlaceRetriesRef.current,
+            })
+          : true;
+
+        if (!needsHeal) {
+          // El salto avanzo o el buffer ya cubre el destino: seguir en la misma fuente.
+          seekPendingTargetRef.current = null;
+          seekInPlaceRetriesRef.current = 0;
+          clearSeekWatchdog();
+          if (video && video.paused) void video.play().catch(() => {});
+          return;
+        }
+
+        // 1. Reintento en sitio: mismo servidor, mismo motor, un solo intento.
+        if (video && !video.error && seekInPlaceRetriesRef.current < 1) {
+          seekInPlaceRetriesRef.current += 1;
+          seekAnchorRef.current = { time: video.currentTime, atMs: Date.now() };
+          seekPendingTargetRef.current = failedTargetTime;
+          lastSeekInfoRef.current = {
+            ...lastSeekInfoRef.current,
+            stage: 'retry-target',
+          };
+          video.currentTime = failedTargetTime;
+          void video.play().catch(() => {});
+          clearSeekWatchdog();
+          seekWatchdogTimerRef.current = window.setTimeout(() => {
+            void runSeekAutoHealingRef.current(failedTargetTime);
+          }, 8000);
+          return;
+        }
+
+        // 2. Try another untested direct stream positioned at failedTargetTime
         const nextUntested = getUntestedDirectStream(
           streams,
           seekTriedStreamIdsRef.current
@@ -848,20 +902,26 @@ export function VideoPlayerModal({
 
         // 3. Server rejects Range jumps completely -> restore lastSafeTimeRef and keep playing cleanly
         setIsSwappingSource(false);
-        const video = videoRef.current;
-        if (attemptTokenRef.current === token && video) {
-          if ((video.error || video.readyState < 2) && activeSourceUrlRef.current) {
+        const restoreVideo = videoRef.current;
+        if (attemptTokenRef.current === token && restoreVideo) {
+          if (
+            (restoreVideo.error || restoreVideo.readyState < 2) &&
+            activeSourceUrlRef.current
+          ) {
             pendingManualSeekRef.current = safeRestoreTime;
-            video.src = activeSourceUrlRef.current;
-            video.load();
-            void video.play().catch(() => {});
+            restoreVideo.src = activeSourceUrlRef.current;
+            restoreVideo.load();
+            void restoreVideo.play().catch(() => {});
           } else {
-            video.currentTime = safeRestoreTime;
+            restoreVideo.currentTime = safeRestoreTime;
             setCurrentTime(safeRestoreTime);
             latestPlaybackRef.current.currentTime = safeRestoreTime;
-            void video.play().catch(() => {});
+            void restoreVideo.play().catch(() => {});
           }
         }
+        seekInPlaceRetriesRef.current = 0;
+        seekPendingTargetRef.current = null;
+        clearSeekWatchdog();
         showToastMessage(
           'Este servidor bloqueó el salto directo; continuando reproducción (usa ⬇ para bajarlo)',
           4500
@@ -883,6 +943,10 @@ export function VideoPlayerModal({
       target.season,
     ]
   );
+
+  useEffect(() => {
+    runSeekAutoHealingRef.current = runSeekAutoHealing;
+  }, [runSeekAutoHealing]);
 
   // Advance engine ('native' -> 'hls' -> 'mpegts') or silently hop to next stream
   const advanceEngineOrStream = useCallback(
@@ -1467,6 +1531,7 @@ export function VideoPlayerModal({
         clearSeekWatchdog();
         seekTriedStreamIdsRef.current.clear();
         seekFreshFetchTriedRef.current = false;
+        seekInPlaceRetriesRef.current = 0;
       }
     }
     if (Number.isFinite(d) && d > 0) {
@@ -1563,13 +1628,36 @@ export function VideoPlayerModal({
         stage: 'none',
       };
 
-      // Arm 4s seekWatchdog whenever seeking over remote stream
+      // Arm 8s seekWatchdog whenever seeking over remote stream
       if (!isBlobOrLocal && hasStartedRef.current) {
         clearSeekWatchdog();
         seekPendingTargetRef.current = targetTime;
+        seekAnchorRef.current = { time: fromTime, atMs: Date.now() };
+        seekInPlaceRetriesRef.current = 0;
         seekWatchdogTimerRef.current = window.setTimeout(() => {
+          const vid = videoRef.current;
+          const bufEnd =
+            vid && vid.buffered && vid.buffered.length > 0
+              ? vid.buffered.end(vid.buffered.length - 1)
+              : 0;
+          const heal = vid
+            ? shouldHealSeek({
+                videoError: Boolean(vid.error),
+                targetTime,
+                currentTime: vid.currentTime,
+                anchorTime: seekAnchorRef.current.time,
+                bufferedEnd: bufEnd,
+                inPlaceRetries: 0,
+              })
+            : true;
+          if (!heal) {
+            // El salto si avanzo o el buffer cubre el destino: no tocar la fuente.
+            seekPendingTargetRef.current = null;
+            void vid?.play().catch(() => {});
+            return;
+          }
           void runSeekAutoHealing(targetTime);
-        }, 4000);
+        }, 8000);
       }
 
       video.currentTime = targetTime;
