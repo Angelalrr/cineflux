@@ -225,3 +225,35 @@ test('detecta audio dual como grupo propio entre castellano y original', () => {
 
 test('sortDirectStreams ordena latino, castellano, dual y original en ese orden', () => {
 });
+
+test('normaliza el nombre del servidor: NEW Premium -> Premium y respeta nombres conocidos', () => {
+  const premium = classifyAndParseStream(
+    {
+      name: '1080p - MPV Player',
+      title: 'DUAL Audio [FREE TRIAL]\nNEW Premium - Notorrent',
+      url: 'https://addon.notorrent2.workers.dev/redirect?p=new-premium',
+    },
+    0
+  );
+  assert.equal(premium.server, 'Premium');
+
+  const pixeldrain = classifyAndParseStream(
+    {
+      name: '1080p - MPV Player',
+      title: 'Original Audio [FREE]\npixeldrain - Notorrent',
+      url: 'https://addon.notorrent2.workers.dev/redirect?p=pixeldrain',
+    },
+    1
+  );
+  assert.equal(pixeldrain.server, 'Pixeldrain');
+
+  const bare = classifyAndParseStream(
+    {
+      name: '1080p',
+      title: '',
+      url: 'https://addon.notorrent2.workers.dev/redirect?p=bare',
+    },
+    2
+  );
+  assert.equal(bare.server, 'Notorrent');
+});

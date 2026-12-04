@@ -170,6 +170,31 @@ function detectPlayerHint(name: string): string | undefined {
   return match ? match[1] : undefined;
 }
 
+const SERVER_ALIASES: Record<string, string> = {
+  'new premium': 'Premium',
+  'premium hd': 'Premium',
+  notorrent: 'Notorrent',
+};
+
+function normalizeServer(rawName: string): string {
+  const collapsed = rawName
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s\-–—|·•]+|[\s\-–—|·•]+$/g, '')
+    .trim();
+  if (!collapsed) return '';
+  const alias = SERVER_ALIASES[collapsed.toLowerCase()];
+  if (alias) return alias;
+  // Nombres compuestos tipo "drop cdn" o "FASTPLAY" -> presentacion unificada
+  return collapsed
+    .split(' ')
+    .map((word) =>
+      word.length <= 3 && word === word.toUpperCase()
+        ? word
+        : word.charAt(0).toUpperCase() + word.slice(1)
+    )
+    .join(' ');
+}
+
 function detectServer(name: string, title: string): string {
   // Check explicit "<Server> - Notorrent" pattern on second line of title first
   const lines = title
@@ -179,7 +204,7 @@ function detectServer(name: string, title: string): string {
   for (const line of lines) {
     const notoMatch = line.match(/^([^-–|]+?)\s*[-–]\s*Notorrent$/i);
     if (notoMatch?.[1]) {
-      return notoMatch[1].trim();
+      return normalizeServer(notoMatch[1]);
     }
   }
 
@@ -198,7 +223,7 @@ function detectServer(name: string, title: string): string {
     'DoodStream',
   ];
   for (const s of known) {
-    if (new RegExp(`\\b${s}\\b`, 'i').test(combined)) return s;
+    if (new RegExp(`\\b${s}\\b`, 'i').test(combined)) return normalizeServer(s);
   }
 
   const cleanName = name
@@ -210,7 +235,7 @@ function detectServer(name: string, title: string): string {
     .replace(/\b(MPV Player|VLC Player)\b/gi, '')
     .replace(/[-–|·]+/g, ' ')
     .trim();
-  return cleanName || 'Notorrent';
+  return normalizeServer(cleanName) || 'Notorrent';
 }
 
 export function classifyAndParseStream(
