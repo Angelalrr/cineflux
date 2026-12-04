@@ -162,6 +162,7 @@ export function VideoPlayerModal({
   const [fetchingStreams, setFetchingStreams] = useState(true);
   const [resolvedImdbId, setResolvedImdbId] = useState<string | null>(null);
   const [streams, setStreams] = useState<ParsedStream[]>([]);
+  const [failedAddons, setFailedAddons] = useState<string[]>([]);
   const [activeAttempt, setActiveAttempt] = useState<PlaybackAttemptState | null>(
     null
   );
@@ -727,6 +728,7 @@ export function VideoPlayerModal({
         if (cancelled) return;
 
         if (result.directStreams.length === 0) {
+          setFailedAddons(result.failedAddons ?? []);
           setFetchError({
             kind: 'no-streams',
             endpointUrl: result.endpointUrl,
@@ -735,6 +737,7 @@ export function VideoPlayerModal({
           });
         } else {
           setStreams(result.directStreams);
+          setFailedAddons(result.failedAddons ?? []);
           setActiveAttempt({
             streamId: result.directStreams[0].id,
             engine: 'native',
@@ -925,6 +928,7 @@ export function VideoPlayerModal({
                     s.resolution === currentStream.resolution
                 ) ?? fresh.directStreams[0];
               setStreams(fresh.directStreams);
+              setFailedAddons(fresh.failedAddons ?? []);
               pendingManualSeekRef.current = failedTargetTime;
               setIsSwappingSource(true);
               setActiveAttempt({ streamId: matching.id, engine: 'native' });
@@ -2999,6 +3003,7 @@ export function VideoPlayerModal({
                 onSelectWyzieTrack={handleSelectWyzieTrack}
                 onUploadSubtitleFile={handleUploadSubtitleFile}
                 addons={addons}
+                failedAddons={failedAddons}
                 onAddAddon={handleAddAddon}
                 onRemoveAddon={handleRemoveAddon}
               />

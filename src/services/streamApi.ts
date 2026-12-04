@@ -55,6 +55,8 @@ export interface StreamsResult {
   torrentStreams: ParsedStream[];
   externalNotices: ParsedStream[];
   allStreams: ParsedStream[];
+  /** Addons que respondieron mal en esta consulta (se reintentan al recargar). */
+  failedAddons?: string[];
 }
 
 export class StreamFetchError extends Error {
@@ -136,7 +138,11 @@ export interface StreamAddon {
   builtin: boolean;
 }
 
-/** Addons que se consultan por defecto, en orden de prioridad de resultados. */
+/**
+ * Addons que se consultan por defecto, en orden de prioridad de resultados.
+ * Primero los que entregan archivo directo (m3u8/mp4) y después los índice
+ * de torrents que necesitan debrid para reproducirse en el navegador.
+ */
 export const BUILTIN_STREAM_ADDONS: readonly StreamAddon[] = [
   {
     id: 'notorrent',
@@ -145,9 +151,69 @@ export const BUILTIN_STREAM_ADDONS: readonly StreamAddon[] = [
     builtin: true,
   },
   {
+    id: 'watchhub',
+    label: 'WatchHub',
+    baseUrl: 'https://watchhub.strem.io',
+    builtin: true,
+  },
+  {
     id: 'torrentio',
     label: 'Torrentio',
     baseUrl: 'https://torrentio.strem.fun',
+    builtin: true,
+  },
+  {
+    id: 'torrentsdb',
+    label: 'TorrentsDB',
+    baseUrl: 'https://torrentsdb.com',
+    builtin: true,
+  },
+  {
+    id: 'comet',
+    label: 'Comet',
+    baseUrl: 'https://comet.elfhosted.com',
+    builtin: true,
+  },
+  {
+    id: 'mediafusion',
+    label: 'MediaFusion',
+    baseUrl: 'https://mediafusion.elfhosted.com',
+    builtin: true,
+  },
+  {
+    id: 'jackettio',
+    label: 'Jackettio',
+    baseUrl: 'https://jackettio.elfhosted.com',
+    builtin: true,
+  },
+  {
+    id: 'stremio-jackett',
+    label: 'Stremio Jackett',
+    baseUrl: 'https://stremio-jackett.elfhosted.com',
+    builtin: true,
+  },
+  {
+    id: 'aiostreams',
+    label: 'AIOStreams',
+    baseUrl: 'https://aiostreams.elfhosted.com',
+    builtin: true,
+  },
+  {
+    id: 'knightcrawler',
+    label: 'Knightcrawler',
+    baseUrl: 'https://knightcrawler.elfhosted.com',
+    builtin: true,
+  },
+  {
+    id: 'annatar',
+    label: 'Annatar',
+    baseUrl: 'https://annatar.elfhosted.com',
+    builtin: true,
+  },
+  {
+    id: 'peerflix',
+    label: 'Peerflix',
+    baseUrl: 'https://peerflix.elfhosted.com',
     builtin: true,
   },
 ] as const;
@@ -553,6 +619,7 @@ export async function getStreams(
 
     const merged: StremioRawStream[] = [];
     const failures: StreamFetchError[] = [];
+    const failedAddons: string[] = [];
     settled.forEach((entry, index) => {
       if (entry.status === 'fulfilled') {
         const addon = addons[index];
@@ -561,6 +628,8 @@ export async function getStreams(
         }
         return;
       }
+      const addon = addons[index];
+      failedAddons.push(addon.label);
       const reason = entry.reason;
       failures.push(
         reason instanceof StreamFetchError
@@ -593,6 +662,7 @@ export async function getStreams(
       torrentStreams: parsed.filter((s) => s.kind === 'torrent'),
       externalNotices: parsed.filter((s) => s.kind === 'externo'),
       allStreams: parsed,
+      failedAddons,
     };
 
     const now = Date.now();

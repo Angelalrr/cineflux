@@ -347,6 +347,7 @@ test('getStreams sobrevive cuando un addon falla y devuelve lo del otro', async 
     const result = await getStreams('movie', 'tt1375666', undefined, undefined, { addons });
     assert.equal(result.directStreams.length, 1);
     assert.equal(result.directStreams[0].addonLabel, 'Buena');
+    assert.deepEqual(result.failedAddons, ['Rota']);
   } finally {
     globalThis.fetch = originalFetch;
     clearStreamCache();
@@ -361,4 +362,20 @@ test('dedupeStreams conserva la primera aparicion de cada clave', () => {
   const out = dedupeStreams([a, b, c]);
   assert.equal(out.length, 2);
   assert.equal(out[0].url, 'https://x/1.mp4');
+});
+
+test('la lista de addons de fabrica trae mas de diez entradas sin repetir', () => {
+  assert.ok(BUILTIN_STREAM_ADDONS.length > 10);
+  const ids = BUILTIN_STREAM_ADDONS.map((a) => a.id);
+  const urls = BUILTIN_STREAM_ADDONS.map((a) => a.baseUrl);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(new Set(urls).size, urls.length);
+  for (const addon of BUILTIN_STREAM_ADDONS) {
+    assert.ok(addon.label.trim().length > 0);
+    assert.ok(addon.baseUrl.startsWith('https://'));
+    assert.equal(addon.builtin, true);
+  }
+  // NoTorrent entrega archivo directo: va primero para que el reproductor
+  // tenga un mp4/m3u8 antes de los indices de torrents.
+  assert.equal(BUILTIN_STREAM_ADDONS[0].id, 'notorrent');
 });

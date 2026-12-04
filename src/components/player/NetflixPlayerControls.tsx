@@ -276,6 +276,7 @@ interface AudioSubtitlesPopoverProps {
   onSelectWyzieTrack: (track: WyzieSubtitleTrack) => void;
   onUploadSubtitleFile: (file: File) => void;
   addons: StreamAddon[];
+  failedAddons?: string[];
   onAddAddon: (url: string) => void;
   onRemoveAddon: (id: string) => void;
 }
@@ -306,6 +307,7 @@ export function NetflixAudioSubtitlesPopover({
   onSelectWyzieTrack,
   onUploadSubtitleFile,
   addons,
+  failedAddons,
   onAddAddon,
   onRemoveAddon,
 }: AudioSubtitlesPopoverProps) {
@@ -429,28 +431,41 @@ export function NetflixAudioSubtitlesPopover({
           <div className="mt-2 pt-2 border-t border-white/10 shrink-0">
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-[10px] font-bold uppercase tracking-wider text-[#8C8C8C]">
-                Addons Stremio
+                Addons Stremio ({addons.length})
               </span>
-            </div>
-            <div className="flex flex-wrap gap-1 mb-1.5">
-              {addons.map((addon) => (
-                <span
-                  key={addon.id}
-                  className="inline-flex items-center gap-1 px-1.5 py-[1px] text-[10px] rounded-[2px] bg-white/10 border border-white/15 text-white"
-                >
-                  {addon.label}
-                  {!addon.builtin && (
-                    <button
-                      type="button"
-                      aria-label={`Quitar addon ${addon.label}`}
-                      onClick={() => onRemoveAddon(addon.id)}
-                      className="text-[#8C8C8C] hover:text-white cursor-pointer leading-none"
-                    >
-                      ×
-                    </button>
-                  )}
+              {failedAddons && failedAddons.length > 0 && (
+                <span className="text-[10px] text-[#8C8C8C]">
+                  {failedAddons.length} sin respuesta
                 </span>
-              ))}
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1 mb-1.5 max-h-[92px] overflow-y-auto">
+              {addons.map((addon) => {
+                const failed = Boolean(failedAddons?.includes(addon.label));
+                return (
+                  <span
+                    key={addon.id}
+                    title={failed ? `${addon.label} no respondió` : addon.baseUrl}
+                    className={
+                      failed
+                        ? 'inline-flex items-center gap-1 px-1.5 py-[1px] text-[10px] rounded-[2px] bg-white/5 border border-white/10 text-[#6E6E6E] line-through'
+                        : 'inline-flex items-center gap-1 px-1.5 py-[1px] text-[10px] rounded-[2px] bg-white/10 border border-white/15 text-white'
+                    }
+                  >
+                    {addon.label}
+                    {!addon.builtin && (
+                      <button
+                        type="button"
+                        aria-label={`Quitar addon ${addon.label}`}
+                        onClick={() => onRemoveAddon(addon.id)}
+                        className="text-[#8C8C8C] hover:text-white cursor-pointer leading-none"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                );
+              })}
             </div>
             <form
               onSubmit={(e) => {
