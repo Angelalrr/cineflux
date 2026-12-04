@@ -1,0 +1,731 @@
+import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Check, Flag, FolderOpen, Play } from 'lucide-react';
+import type {
+  EpisodeItem,
+  MediaDetails,
+  MediaItem,
+  PlaybackTarget,
+  SeasonSummary,
+} from '../../types/tmdb';
+import {
+  fetchTvSeasonDetails,
+  getCachedTvSeasonDetails,
+  getImageUrl,
+} from '../../services/tmdb';
+import type { ParsedStream } from '../../services/streamApi';
+import {
+  PLAYBACK_SPEEDS,
+  type SubtitleChoice,
+} from '../../utils/playerEngineHelpers';
+import {
+  getEpisodeKey,
+  type WatchProgressItem,
+} from '../../utils/watchProgressHelpers';
+
+/* ─── Authentic Netflix SVG Icons (viewBox 0 0 24 24) ───────────────────── */
+
+export function Rewind10Icon({ rotated }: { rotated: boolean }) {
+  return (
+    <motion.svg
+      viewBox="0 0 24 24"
+      fill="none"
+      animate={{ rotate: rotated ? -45 : 0 }}
+      transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+      className="w-7 h-7 sm:w-8 sm:h-8"
+      aria-hidden="true"
+    >
+      <path
+        d="M12 5.2A7.3 7.3 0 1 1 5.1 10"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      <path
+        d="M12 2.4L8.6 5.3L12 8.1Z"
+        fill="currentColor"
+      />
+      <text
+        x="12"
+        y="15.3"
+        textAnchor="middle"
+        fill="currentColor"
+        fontSize="7.4"
+        fontWeight="700"
+        fontFamily="system-ui, -apple-system, sans-serif"
+      >
+        10
+      </text>
+    </motion.svg>
+  );
+}
+
+export function Forward10Icon({ rotated }: { rotated: boolean }) {
+  return (
+    <motion.svg
+      viewBox="0 0 24 24"
+      fill="none"
+      animate={{ rotate: rotated ? 45 : 0 }}
+      transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+      className="w-7 h-7 sm:w-8 sm:h-8"
+      aria-hidden="true"
+    >
+      <path
+        d="M12 5.2A7.3 7.3 0 1 0 18.9 10"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      <path
+        d="M12 2.4L15.4 5.3L12 8.1Z"
+        fill="currentColor"
+      />
+      <text
+        x="12"
+        y="15.3"
+        textAnchor="middle"
+        fill="currentColor"
+        fontSize="7.4"
+        fontWeight="700"
+        fontFamily="system-ui, -apple-system, sans-serif"
+      >
+        10
+      </text>
+    </motion.svg>
+  );
+}
+
+export function NextEpisodeIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className="w-6 h-6 sm:w-7 sm:h-7"
+      aria-hidden="true"
+    >
+      <path d="M5 4.8v14.4c0 .7.8 1.1 1.4.7l10.2-7.2c.5-.4.5-1.1 0-1.5L6.4 4.1C5.8 3.7 5 4.1 5 4.8z" />
+      <rect x="18" y="4.5" width="2.2" height="15" rx="0.8" />
+    </svg>
+  );
+}
+
+export function EpisodesListIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="w-6 h-6 sm:w-7 sm:h-7"
+      aria-hidden="true"
+    >
+      <rect x="3" y="8" width="13.5" height="11.5" rx="1.5" />
+      <path d="M6.5 5.2h12.8a1.2 1.2 0 0 1 1.2 1.2v10.2" />
+      <path d="M9.5 2.6h10.8a1.2 1.2 0 0 1 1.2 1.2v9.5" />
+    </svg>
+  );
+}
+
+export function SubtitlesAudioIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="w-6 h-6 sm:w-7 sm:h-7"
+      aria-hidden="true"
+    >
+      <path d="M4.2 4.8h15.6a1.8 1.8 0 0 1 1.8 1.8v9.4a1.8 1.8 0 0 1-1.8 1.8H9.2l-4.2 3v-3H4.2a1.8 1.8 0 0 1-1.8-1.8V6.6a1.8 1.8 0 0 1 1.8-1.8z" />
+      <path d="M6.5 9.8h4.2" />
+      <path d="M13 9.8h4.5" />
+      <path d="M6.5 13.4h6.8" />
+      <path d="M15.4 13.4h2.1" />
+    </svg>
+  );
+}
+
+export function SpeedometerIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="w-6 h-6 sm:w-7 sm:h-7"
+      aria-hidden="true"
+    >
+      <path d="M3.6 16.8A9.5 9.5 0 1 1 20.4 16.8" />
+      <path d="M12 14.5l4.3-4.3" />
+      <circle cx="12" cy="14.5" r="1.4" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function FullscreenIcon({ isFullscreen }: { isFullscreen: boolean }) {
+  if (isFullscreen) {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="w-6 h-6 sm:w-7 sm:h-7 transition-transform duration-200 group-hover/fs:scale-95"
+        aria-hidden="true"
+      >
+        <path d="M8.5 3.5v3.2a1.8 1.8 0 0 1-1.8 1.8H3.5" />
+        <path d="M20.5 8.5h-3.2a1.8 1.8 0 0 1-1.8-1.8V3.5" />
+        <path d="M3.5 15.5h3.2a1.8 1.8 0 0 1 1.8 1.8v3.2" />
+        <path d="M15.5 20.5v-3.2a1.8 1.8 0 0 1 1.8-1.8h3.2" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="w-6 h-6 sm:w-7 sm:h-7 transition-transform duration-200 group-hover/fs:scale-[1.15]"
+      aria-hidden="true"
+    >
+      <path d="M3.5 8.2V4.8A1.3 1.3 0 0 1 4.8 3.5h3.4" />
+      <path d="M15.8 3.5h3.4a1.3 1.3 0 0 1 1.3 1.3v3.4" />
+      <path d="M20.5 15.8v3.4a1.3 1.3 0 0 1-1.3 1.3h-3.4" />
+      <path d="M8.2 20.5H4.8a1.3 1.3 0 0 1-1.3-1.3v-3.4" />
+    </svg>
+  );
+}
+
+/* ─── Tooltip Wrapper ──────────────────────────────────────────────────── */
+
+export function ControlTooltip({
+  label,
+  position = 'top',
+  disabled = false,
+  children,
+}: {
+  label: string;
+  position?: 'top' | 'bottom';
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="relative group/tip flex items-center justify-center">
+      {children}
+      {!disabled && (
+        <span
+          role="tooltip"
+          className={`pointer-events-none absolute left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-1 rounded-[4px] bg-[#181818]/95 border border-white/15 text-[11px] font-semibold text-white shadow-lg opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 z-50 ${
+            position === 'top' ? 'bottom-full mb-3' : 'top-full mt-2.5'
+          }`}
+        >
+          {label}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/* ─── 2-Column Audio & Subtítulos Popover (Left Checkmark Style) ───────── */
+
+interface AudioSubtitlesPopoverProps {
+  streams: ParsedStream[];
+  activeStreamId: string | null;
+  onlyFreeFilter: boolean;
+  onToggleFreeFilter: () => void;
+  onSelectStream: (stream: ParsedStream) => void;
+  subtitleChoice: SubtitleChoice;
+  onSelectSubtitle: (choice: SubtitleChoice) => void;
+  hasTextTracks: boolean;
+}
+
+export function NetflixAudioSubtitlesPopover({
+  streams,
+  activeStreamId,
+  onlyFreeFilter,
+  onToggleFreeFilter,
+  onSelectStream,
+  subtitleChoice,
+  onSelectSubtitle,
+  hasTextTracks,
+}: AudioSubtitlesPopoverProps) {
+  const visibleStreams = onlyFreeFilter
+    ? streams.filter((s) => s.isFree)
+    : streams;
+
+  const subtitleOptions: Array<{ id: SubtitleChoice; label: string }> = [
+    { id: 'off', label: 'Desactivados' },
+    { id: 'es', label: 'Español' },
+    { id: 'en', label: 'Inglés' },
+  ];
+
+  return (
+    <motion.div
+      role="dialog"
+      aria-label="Audio y subtítulos"
+      initial={{ opacity: 0, y: 12, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: 10, scale: 0.97 }}
+      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      onClick={(e) => e.stopPropagation()}
+      className="absolute bottom-full right-0 mb-3 w-[min(92vw,540px)] bg-[#262626]/95 backdrop-blur-md border border-white/10 rounded-[4px] p-5 shadow-[0_20px_60px_rgba(0,0,0,0.95)] z-50"
+    >
+      <div className="grid grid-cols-1 sm:grid-cols-5 gap-5">
+        {/* Left Column: Audio */}
+        <div className="sm:col-span-3 flex flex-col max-h-[300px]">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h3 className="text-[18px] font-bold text-white leading-tight">
+              Audio
+            </h3>
+            <button
+              type="button"
+              onClick={onToggleFreeFilter}
+              className={`text-[10px] font-bold px-2 py-0.5 rounded-[3px] border cursor-pointer transition-colors ${
+                onlyFreeFilter
+                  ? 'bg-[#46D369]/20 border-[#46D369] text-[#46D369]'
+                  : 'bg-white/5 border-white/20 text-[#B3B3B3] hover:text-white'
+              }`}
+            >
+              Solo [FREE]
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto pr-1 space-y-1">
+            {visibleStreams.length === 0 ? (
+              <p className="text-xs text-[#999999] py-4">
+                No hay fuentes disponibles con el filtro actual.
+              </p>
+            ) : (
+              visibleStreams.map((stream) => {
+                const isActive = stream.id === activeStreamId;
+                return (
+                  <button
+                    key={stream.id}
+                    type="button"
+                    onClick={() => onSelectStream(stream)}
+                    className={`w-full text-left px-2 py-2 rounded-[4px] transition-colors cursor-pointer flex items-start gap-2.5 ${
+                      isActive
+                        ? 'text-white bg-white/10 font-semibold'
+                        : 'text-[#B3B3B3] hover:text-white hover:bg-white/5'
+                    }`}
+                  >
+                    <span className="w-4 h-4 mt-0.5 shrink-0 flex items-center justify-center">
+                      {isActive && <Check className="w-4 h-4 text-white stroke-[2.5]" />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap text-[13px] leading-snug">
+                        <span aria-hidden="true">{stream.languageFlag}</span>
+                        <span className="truncate">{stream.languageLabel}</span>
+                        <span className="px-1 py-[1px] text-[10px] font-bold bg-white/15 rounded-[2px] text-white">
+                          {stream.resolution}
+                        </span>
+                        {stream.freeLabel && (
+                          <span className="px-1 py-[1px] text-[9px] font-extrabold bg-[#46D369]/20 text-[#46D369] rounded-[2px]">
+                            [{stream.freeLabel}]
+                          </span>
+                        )}
+                        {stream.isTrial && (
+                          <span className="px-1 py-[1px] text-[9px] font-bold bg-amber-500/20 text-amber-300 rounded-[2px]">
+                            [TRIAL]
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#8C8C8C] truncate">
+                        {stream.server}
+                        {stream.playerHint ? ` · ${stream.playerHint}` : ''}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Right Column: Subtítulos */}
+        <div className="sm:col-span-2 flex flex-col sm:border-l sm:border-white/10 sm:pl-5">
+          <h3 className="text-[18px] font-bold text-white leading-tight mb-3">
+            Subtítulos
+          </h3>
+          <div className="space-y-1">
+            {subtitleOptions.map((opt) => {
+              const isSelected = subtitleChoice === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onSelectSubtitle(opt.id)}
+                  className={`w-full text-left px-2 py-2 rounded-[4px] text-[14px] transition-colors cursor-pointer flex items-center gap-2.5 ${
+                    isSelected
+                      ? 'text-white bg-white/10 font-semibold'
+                      : 'text-[#B3B3B3] hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  <span className="w-4 h-4 shrink-0 flex items-center justify-center">
+                    {isSelected && <Check className="w-4 h-4 text-white stroke-[2.5]" />}
+                  </span>
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          {!hasTextTracks && subtitleChoice !== 'off' && (
+            <p className="mt-3 text-[11px] text-[#8E8E8E] leading-snug">
+              Si la fuente incluye pistas embebidas, se activarán en cuanto carguen.
+            </p>
+          )}
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+/* ─── Episodes Accordion Popover (Series) ──────────────────────────────── */
+
+interface EpisodesPopoverProps {
+  item: MediaItem;
+  details: MediaDetails | null;
+  currentSeason: number;
+  currentEpisode: number;
+  savedProgress?: WatchProgressItem | null;
+  onSelectEpisode: (nextTarget: PlaybackTarget) => void;
+}
+
+export function NetflixEpisodesPopover({
+  item,
+  details,
+  currentSeason,
+  currentEpisode,
+  savedProgress,
+  onSelectEpisode,
+}: EpisodesPopoverProps) {
+  const [selectedSeason, setSelectedSeason] = useState(currentSeason);
+  const [expandedEpisode, setExpandedEpisode] = useState<number>(currentEpisode);
+  const [episodes, setEpisodes] = useState<EpisodeItem[]>(
+    () => getCachedTvSeasonDetails(item.id, currentSeason)?.episodes ?? []
+  );
+  const [loading, setLoading] = useState(
+    !getCachedTvSeasonDetails(item.id, currentSeason)
+  );
+
+  const seasonsList: SeasonSummary[] = (details?.seasons ?? []).filter(
+    (s) => s.season_number > 0
+  );
+
+  useEffect(() => {
+    setExpandedEpisode(selectedSeason === currentSeason ? currentEpisode : 1);
+  }, [currentEpisode, currentSeason, selectedSeason]);
+
+  useEffect(() => {
+    const cached = getCachedTvSeasonDetails(item.id, selectedSeason);
+    if (cached) {
+      setEpisodes(cached.episodes ?? []);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    fetchTvSeasonDetails(item.id, selectedSeason)
+      .then((res) => {
+        if (!cancelled) {
+          setEpisodes(res.episodes ?? []);
+          setLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setEpisodes([]);
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [item.id, selectedSeason]);
+
+  const fallbackBackdrop = getImageUrl(
+    item.backdrop_path || item.poster_path,
+    'w300'
+  );
+
+  return (
+    <motion.div
+      role="dialog"
+      aria-label="Selector de episodios"
+      initial={{ opacity: 0, y: 12, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: 10, scale: 0.97 }}
+      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      onClick={(e) => e.stopPropagation()}
+      className="absolute bottom-full right-0 mb-3 w-[min(92vw,420px)] max-h-[450px] bg-[#181818]/98 backdrop-blur-md border border-white/10 rounded-[4px] shadow-[0_20px_60px_rgba(0,0,0,0.95)] flex flex-col overflow-hidden z-50"
+    >
+      <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between gap-3">
+        <h3 className="text-[16px] font-bold text-white">Episodios</h3>
+        {seasonsList.length > 0 && (
+          <select
+            aria-label="Temporada"
+            value={selectedSeason}
+            onChange={(e) => setSelectedSeason(Number(e.target.value))}
+            className="bg-[#262626] border border-white/20 text-white text-xs font-semibold px-2.5 py-1.5 rounded-[4px] focus:outline-none cursor-pointer"
+          >
+            {seasonsList.map((s) => (
+              <option key={s.season_number} value={s.season_number}>
+                {s.name || `Temporada ${s.season_number}`}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      <div className="flex-1 overflow-y-auto divide-y divide-white/10">
+        {loading ? (
+          <div className="p-4 space-y-2.5">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="h-12 rounded-[4px] bg-white/10 animate-pulse"
+              />
+            ))}
+          </div>
+        ) : episodes.length === 0 ? (
+          <p className="p-4 text-xs text-[#999999]">
+            No hay episodios disponibles para esta temporada.
+          </p>
+        ) : (
+          episodes.map((ep) => {
+            const isCurrent =
+              selectedSeason === currentSeason &&
+              ep.episode_number === currentEpisode;
+            const isExpanded = expandedEpisode === ep.episode_number;
+            const stillUrl = getImageUrl(ep.still_path, 'w300') || fallbackBackdrop;
+            const epProg =
+              savedProgress?.episodeProgress?.[
+                getEpisodeKey(selectedSeason, ep.episode_number)
+              ];
+
+            return (
+              <div
+                key={ep.id}
+                onMouseEnter={() => setExpandedEpisode(ep.episode_number)}
+                className={`transition-colors ${
+                  isCurrent || isExpanded ? 'bg-white/[0.07]' : ''
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isExpanded) {
+                      onSelectEpisode({
+                        item,
+                        mediaType: 'series',
+                        season: selectedSeason,
+                        episode: ep.episode_number,
+                        subtitle: `T${selectedSeason}:E${ep.episode_number} - ${ep.name}`,
+                      });
+                    } else {
+                      setExpandedEpisode(ep.episode_number);
+                    }
+                  }}
+                  className="w-full text-left px-4 py-3 flex items-center gap-3 cursor-pointer"
+                >
+                  <span
+                    className={`w-5 text-center text-sm font-bold tabular-nums shrink-0 ${
+                      isCurrent ? 'text-white' : 'text-[#B3B3B3]'
+                    }`}
+                  >
+                    {ep.episode_number}
+                  </span>
+                  <span className="text-[14px] font-semibold text-white truncate flex-1">
+                    {ep.name}
+                  </span>
+                  {isCurrent && (
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-[2px] bg-[#E50914] text-white shrink-0">
+                      Actual
+                    </span>
+                  )}
+                </button>
+
+                <AnimatePresence initial={false}>
+                  {isExpanded && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.16, ease: 'easeOut' }}
+                      className="overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSelectEpisode({
+                            item,
+                            mediaType: 'series',
+                            season: selectedSeason,
+                            episode: ep.episode_number,
+                            subtitle: `T${selectedSeason}:E${ep.episode_number} - ${ep.name}`,
+                          })
+                        }
+                        className="w-full text-left px-4 pb-3.5 pt-0.5 flex items-start gap-3 cursor-pointer group/ep"
+                      >
+                        <div className="relative w-[118px] aspect-video rounded-[3px] overflow-hidden bg-[#2A2A2A] shrink-0">
+                          {stillUrl && (
+                            <img
+                              src={stillUrl}
+                              alt={ep.name}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover group-hover/ep:scale-105 transition-transform duration-200"
+                            />
+                          )}
+                          <div className="absolute inset-0 bg-black/35 group-hover/ep:bg-black/50 flex items-center justify-center transition-colors">
+                            <span className="w-8 h-8 rounded-full border border-white/80 bg-black/50 flex items-center justify-center">
+                              <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" />
+                            </span>
+                          </div>
+                          {epProg && epProg.progressPercent > 0 && (
+                            <div className="absolute bottom-0 inset-x-0 h-[3px] bg-white/30">
+                              <div
+                                className="h-full bg-[#E50914]"
+                                style={{
+                                  width: `${Math.min(100, Math.max(0, epProg.progressPercent))}%`,
+                                }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                        <p className="text-[12px] text-[#B3B3B3] line-clamp-3 leading-relaxed flex-1">
+                          {ep.overview || 'Sin descripción disponible.'}
+                        </p>
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </motion.div>
+  );
+}
+
+/* ─── Classic Horizontal 5-Node Speed Bar Popover ──────────────────────── */
+
+export function NetflixSpeedPopover({
+  playbackRate,
+  onSelectSpeed,
+}: {
+  playbackRate: number;
+  onSelectSpeed: (speed: number) => void;
+}) {
+  return (
+    <motion.div
+      role="dialog"
+      aria-label="Velocidad de reproducción"
+      initial={{ opacity: 0, y: 12, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: 10, scale: 0.97 }}
+      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      onClick={(e) => e.stopPropagation()}
+      className="absolute bottom-full right-0 mb-3 w-[min(90vw,360px)] bg-[#262626]/95 backdrop-blur-md border border-white/10 rounded-[4px] px-6 py-5 shadow-[0_20px_60px_rgba(0,0,0,0.95)] z-50"
+    >
+      <h3 className="text-[16px] font-bold text-white mb-5">
+        Velocidad de reproducción
+      </h3>
+
+      <div className="relative pt-2 pb-1">
+        {/* Connecting horizontal line across the 5 circular nodes */}
+        <div
+          aria-hidden="true"
+          className="absolute left-[10%] right-[10%] top-[16px] h-[2px] bg-white/25"
+        />
+
+        <div className="relative flex items-start justify-between">
+          {PLAYBACK_SPEEDS.map((speed) => {
+            const isSelected = Math.abs(playbackRate - speed) < 0.01;
+            const label = speed === 1 ? '1x (Normal)' : `${speed}x`;
+            return (
+              <button
+                key={speed}
+                type="button"
+                onClick={() => onSelectSpeed(speed)}
+                className="flex flex-col items-center gap-2.5 cursor-pointer group/node min-w-[54px]"
+              >
+                <span
+                  className={`w-4 h-4 rounded-full transition-all ${
+                    isSelected
+                      ? 'bg-white scale-125 ring-4 ring-white/25 shadow-[0_0_10px_rgba(255,255,255,0.65)]'
+                      : 'bg-[#7A7A7A] border-2 border-[#262626] group-hover/node:bg-white group-hover/node:scale-110'
+                  }`}
+                />
+                <span
+                  className={`text-[11px] font-semibold text-center whitespace-nowrap ${
+                    isSelected
+                      ? 'text-white'
+                      : 'text-[#9A9A9A] group-hover/node:text-white'
+                  }`}
+                >
+                  {label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+/* ─── Top-Right Report / Local File Popover ────────────────────────────── */
+
+export function NetflixReportLocalPopover({
+  onReportProblem,
+  onTriggerLocalFile,
+}: {
+  onReportProblem: () => void;
+  onTriggerLocalFile: () => void;
+}) {
+  return (
+    <motion.div
+      role="menu"
+      aria-label="Opciones de reproducción"
+      initial={{ opacity: 0, y: -8, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: -6, scale: 0.97 }}
+      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+      onClick={(e) => e.stopPropagation()}
+      className="absolute top-full right-0 mt-2 w-[240px] bg-[#262626]/95 backdrop-blur-md border border-white/15 rounded-[4px] p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.95)] z-50"
+    >
+      <button
+        type="button"
+        role="menuitem"
+        onClick={onReportProblem}
+        className="w-full text-left px-3 py-2.5 rounded-[3px] text-[13px] font-medium text-[#E5E5E5] hover:text-white hover:bg-white/10 flex items-center gap-2.5 cursor-pointer transition-colors"
+      >
+        <Flag className="w-4 h-4 text-[#B3B3B3]" />
+        <span>Reportar un problema</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        onClick={onTriggerLocalFile}
+        className="w-full text-left px-3 py-2.5 rounded-[3px] text-[13px] font-medium text-[#E5E5E5] hover:text-white hover:bg-white/10 flex items-center gap-2.5 cursor-pointer transition-colors"
+      >
+        <FolderOpen className="w-4 h-4 text-[#B3B3B3]" />
+        <span>Reproducir archivo local</span>
+      </button>
+    </motion.div>
+  );
+}

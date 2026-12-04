@@ -1,0 +1,8 @@
+{
+  "name": "Netflix España / Latinoamérica — Streaming UI",
+  "description": "Recreación visual pixel-perfect de la interfaz web de escritorio de Netflix conectada en tiempo real a TMDB (es-MX).",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
