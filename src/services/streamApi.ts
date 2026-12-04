@@ -36,7 +36,7 @@ export interface ParsedStream {
   playerHint?: string;
   resolution: string;
   resolutionRank: number;
-  languageGroup: 'latino' | 'castellano' | 'original' | 'other';
+  languageGroup: 'latino' | 'castellano' | 'dual' | 'original' | 'other';
   languageFlag: string;
   languageLabel: string;
   isFree: boolean;
@@ -134,13 +134,16 @@ function detectLanguage(text: string): {
   }
   if (
     text.includes('\u{1F1EA}\u{1F1F8}') ||
-    /\bcastellano\b|\bespañol\b/i.test(text)
+    /\bcastellano\b|\bespa[ñn]ol\b/i.test(text)
   ) {
     return { group: 'castellano', flag: 'ESP', label: 'Audio Castellano' };
   }
+  if (/\bdual(\s+(audio|latino))?\b/i.test(text)) {
+    return { group: 'dual', flag: 'DUAL', label: 'Audio Dual (Español + Original)' };
+  }
   if (
     text.includes('\u{1F310}') ||
-    /\boriginal\b|\benglish\b|\bingl[eé]s\b|\bdual\b/i.test(text)
+    /\boriginal\b|\benglish\b|\bingl[eé]s\b|\bvose\b|\bsubtitulad[oa]\b/i.test(text)
   ) {
     return { group: 'original', flag: 'ORG', label: 'Audio Original' };
   }
@@ -275,8 +278,9 @@ export function classifyAndParseStream(
 const LANGUAGE_PRIORITY: Record<ParsedStream['languageGroup'], number> = {
   latino: 0,
   castellano: 1,
-  original: 2,
-  other: 3,
+  dual: 2,
+  original: 3,
+  other: 4,
 };
 
 export function sortDirectStreams(streams: ParsedStream[]): ParsedStream[] {
@@ -287,7 +291,7 @@ export function sortDirectStreams(streams: ParsedStream[]): ParsedStream[] {
     // 2. Non-trial before trial
     if (a.isTrial !== b.isTrial) return a.isTrial ? 1 : -1;
 
-    // 3. Preferred language (Latino -> Castellano -> Original -> Other)
+    // 3. Preferred language (Latino -> Castellano -> Dual -> Original -> Other)
     const langDiff =
       LANGUAGE_PRIORITY[a.languageGroup] - LANGUAGE_PRIORITY[b.languageGroup];
     if (langDiff !== 0) return langDiff;

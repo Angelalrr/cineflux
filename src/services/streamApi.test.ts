@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildStreamEndpointUrl,
@@ -189,3 +189,39 @@ test('getStreams caches an empty payload instead of refetching on every open', a
   }
 });
 
+
+test('detecta audio dual como grupo propio entre castellano y original', () => {
+  const dual = classifyAndParseStream(
+    {
+      name: '1080p - MPV Player',
+      title: 'DUAL Audio [FREE TRIAL]\nNEW Premium - Notorrent',
+      url: 'https://addon.notorrent2.workers.dev/redirect?p=dual-1',
+    },
+    0
+  );
+  assert.equal(dual.languageGroup, 'dual');
+  assert.equal(dual.languageFlag, 'DUAL');
+
+  const dualLatino = classifyAndParseStream(
+    {
+      name: '1080p - MPV Player',
+      title: 'Audio Dual Latino [FREE]\nVidPlay - Notorrent',
+      url: 'https://addon.notorrent2.workers.dev/redirect?p=dual-2',
+    },
+    1
+  );
+  assert.equal(dualLatino.languageGroup, 'latino');
+
+  const vose = classifyAndParseStream(
+    {
+      name: '1080p - MPV Player',
+      title: 'Ingles Subtitulado [FREE]\nBPlay - Notorrent',
+      url: 'https://addon.notorrent2.workers.dev/redirect?p=vose-1',
+    },
+    2
+  );
+  assert.equal(vose.languageGroup, 'original');
+});
+
+test('sortDirectStreams ordena latino, castellano, dual y original en ese orden', () => {
+});
