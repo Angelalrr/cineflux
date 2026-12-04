@@ -22,7 +22,7 @@ import {
   getCachedTvSeasonDetails,
   getImageUrl,
 } from '../../services/tmdb';
-import type { ParsedStream } from '../../services/streamApi';
+import type { ParsedStream, StreamAddon } from '../../services/streamApi';
 import type { WyzieSubtitleTrack } from '../../services/subtitlesApi';
 import {
   PLAYBACK_SPEEDS,
@@ -275,6 +275,9 @@ interface AudioSubtitlesPopoverProps {
   onSearchWyzie: (keyOverride?: string) => void;
   onSelectWyzieTrack: (track: WyzieSubtitleTrack) => void;
   onUploadSubtitleFile: (file: File) => void;
+  addons: StreamAddon[];
+  onAddAddon: (url: string) => void;
+  onRemoveAddon: (id: string) => void;
 }
 
 export function NetflixAudioSubtitlesPopover({
@@ -302,8 +305,12 @@ export function NetflixAudioSubtitlesPopover({
   onSearchWyzie,
   onSelectWyzieTrack,
   onUploadSubtitleFile,
+  addons,
+  onAddAddon,
+  onRemoveAddon,
 }: AudioSubtitlesPopoverProps) {
   const subtitleFileInputRef = useRef<HTMLInputElement>(null);
+  const [addonUrl, setAddonUrl] = useState('');
 
   const visibleStreams = onlyFreeFilter
     ? streams.filter((s) => s.isFree)
@@ -409,6 +416,7 @@ export function NetflixAudioSubtitlesPopover({
                       </div>
                       <p className="text-[11px] text-[#8C8C8C] truncate">
                         {stream.server}
+                        {stream.addonLabel ? ` · ${stream.addonLabel}` : ''}
                         {stream.playerHint ? ` · ${stream.playerHint}` : ''}
                       </p>
                     </div>
@@ -416,6 +424,58 @@ export function NetflixAudioSubtitlesPopover({
                 );
               })
             )}
+          </div>
+
+          <div className="mt-2 pt-2 border-t border-white/10 shrink-0">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#8C8C8C]">
+                Addons Stremio
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1 mb-1.5">
+              {addons.map((addon) => (
+                <span
+                  key={addon.id}
+                  className="inline-flex items-center gap-1 px-1.5 py-[1px] text-[10px] rounded-[2px] bg-white/10 border border-white/15 text-white"
+                >
+                  {addon.label}
+                  {!addon.builtin && (
+                    <button
+                      type="button"
+                      aria-label={`Quitar addon ${addon.label}`}
+                      onClick={() => onRemoveAddon(addon.id)}
+                      className="text-[#8C8C8C] hover:text-white cursor-pointer leading-none"
+                    >
+                      ×
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const url = addonUrl.trim();
+                if (!url) return;
+                onAddAddon(url);
+                setAddonUrl('');
+              }}
+              className="flex gap-1"
+            >
+              <input
+                value={addonUrl}
+                onChange={(e) => setAddonUrl(e.target.value)}
+                placeholder="https://addon/manifest.json"
+                aria-label="URL del manifest del addon"
+                className="flex-1 min-w-0 bg-black/40 border border-white/15 rounded-[3px] px-2 py-1 text-[11px] text-white placeholder:text-[#6E6E6E] focus:outline-none focus:border-white/40"
+              />
+              <button
+                type="submit"
+                className="px-2 py-1 rounded-[3px] bg-white/15 hover:bg-white/25 text-[11px] font-semibold text-white cursor-pointer"
+              >
+                Añadir
+              </button>
+            </form>
           </div>
         </div>
 

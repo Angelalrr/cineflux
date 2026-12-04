@@ -39,9 +39,14 @@ import {
   type SkipSegments,
 } from '../services/skipSegments';
 import {
+  addStreamAddon,
+  clearStreamCache,
+  getStreamAddons,
   getStreams,
+  removeStreamAddon,
   StreamFetchError,
   type ParsedStream,
+  type StreamAddon,
 } from '../services/streamApi';
 import {
   fetchWyzieVttCues,
@@ -258,6 +263,7 @@ export function VideoPlayerModal({
   const [resumeToast, setResumeToast] = useState<string | null>(null);
   const [skipFeedback, setSkipFeedback] = useState<string | null>(null);
   const [seekRecoveryNonce, setSeekRecoveryNonce] = useState(0);
+  const [addons, setAddons] = useState<StreamAddon[]>(() => getStreamAddons());
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -715,7 +721,8 @@ export function VideoPlayerModal({
           target.mediaType,
           resolvedExternalId,
           target.season,
-          target.episode
+          target.episode,
+          { addons }
         );
         if (cancelled) return;
 
@@ -760,12 +767,32 @@ export function VideoPlayerModal({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    addons,
     reloadNonce,
     target.episode,
     target.item.id,
     target.mediaType,
     target.season,
   ]);
+
+  const handleAddAddon = useCallback(
+    (rawUrl: string) => {
+      const next = addStreamAddon(rawUrl);
+      if (!next) {
+        showToastMessage('Esa URL de addon no es válida (usa el manifest http/https)', 3600);
+        return;
+      }
+      clearStreamCache();
+      setAddons(next);
+      showToastMessage('Addon agregado: buscando fuentes de nuevo', 2600);
+    },
+    [showToastMessage]
+  );
+
+  const handleRemoveAddon = useCallback((id: string) => {
+    clearStreamCache();
+    setAddons(removeStreamAddon(id));
+  }, []);
 
   const clearSeekWatchdog = useCallback(() => {
     if (seekWatchdogTimerRef.current !== null) {
@@ -2971,6 +2998,9 @@ export function VideoPlayerModal({
                 onSearchWyzie={handleSearchWyzie}
                 onSelectWyzieTrack={handleSelectWyzieTrack}
                 onUploadSubtitleFile={handleUploadSubtitleFile}
+                addons={addons}
+                onAddAddon={handleAddAddon}
+                onRemoveAddon={handleRemoveAddon}
               />
             )}
 

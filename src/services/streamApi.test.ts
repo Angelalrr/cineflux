@@ -7,6 +7,9 @@ import {
   getStreams,
   isStreamCacheFresh,
   clearStreamCache,
+  BUILTIN_STREAM_ADDONS,
+  dedupeStreams,
+  normalizeAddonBaseUrl,
   STREAM_BASE_URL,
 } from './streamApi.ts';
 
@@ -152,12 +155,13 @@ test('getStreams caches both filled and empty results, and bypassCache forces a 
   }) as typeof fetch;
 
   try {
-    const first = await getStreams('movie', 'tt1375666');
-    const second = await getStreams('movie', 'tt1375666');
+    const only = { addons: [BUILTIN_STREAM_ADDONS[0]] };
+    const first = await getStreams('movie', 'tt1375666', undefined, undefined, only);
+    const second = await getStreams('movie', 'tt1375666', undefined, undefined, only);
     assert.equal(calls, 1);
     assert.equal(first.directStreams.length, 1);
     assert.equal(second.directStreams[0].url, first.directStreams[0].url);
-    await getStreams('movie', 'tt1375666', undefined, undefined, { bypassCache: true });
+    await getStreams('movie', 'tt1375666', undefined, undefined, { bypassCache: true, ...only });
     assert.equal(calls, 2);
   } finally {
     globalThis.fetch = originalFetch;
@@ -178,8 +182,8 @@ test('getStreams caches an empty payload instead of refetching on every open', a
   }) as typeof fetch;
 
   try {
-    const empty = await getStreams('movie', 'tmdb_27205');
-    const again = await getStreams('movie', 'tmdb_27205');
+    const empty = await getStreams('movie', 'tmdb_27205', undefined, undefined, { addons: [BUILTIN_STREAM_ADDONS[0]] });
+    const again = await getStreams('movie', 'tmdb_27205', undefined, undefined, { addons: [BUILTIN_STREAM_ADDONS[0]] });
     assert.equal(calls, 1);
     assert.equal(empty.directStreams.length, 0);
     assert.equal(again.directStreams.length, 0);
@@ -256,4 +260,105 @@ test('normaliza el nombre del servidor: NEW Premium -> Premium y respeta nombres
     2
   );
   assert.equal(bare.server, 'Notorrent');
+});
+
+test('normalizeAddonBaseUrl acepta manifest y descarta basura', () => {
+  assert.equal(
+    normalizeAddonBaseUrl('  https://addon.notorrent2.workers.dev/manifest.json '),
+    'https://addon.notorrent2.workers.dev'
+  );
+  assert.equal(
+    normalizeAddonBaseUrl('https://torrentio.strem.fun/'),
+    'https://torrentio.strem.fun'
+  );
+  assert.equal(normalizeAddonBaseUrl('ftp://x/y'), null);
+  assert.equal(normalizeAddonBaseUrl('no-es-url'), null);
+  assert.equal(normalizeAddonBaseUrl(''), null);
+});
+
+test('getStreams junta varios addons, etiqueta el origen y deduplica repetidos', async () => {
+  clearStreamCache();
+  const originalFetch = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = (async (input: any) => {
+    const url = String(input);
+    asked.push(url);
+    const isTorrentio = url.includes('torrentio');
+    const streams = [
+      {
+        name: '1080p - MPV Player',
+        title: 'Audio Latino [FREE]\nVidPlay - Notorrent',
+        url: 'https://cdn.test/shared.mp4',
+      },
+      {
+        name: '720p',
+        title: 'Original Audio [FREE]\nBPlay - Notorrent',
+        url: isTorrentio ? 'https://cdn.test/torrentio.mp4' : 'https://cdn.test/notorrent.mp4',
+      },
+    ];
+    return new Response(JSON.stringify({ streams }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  const addons = [
+    { id: 'a', label: 'Addon A', baseUrl: 'https://a.test', builtin: true },
+    { id: 'b', label: 'Addon B', baseUrl: 'https://torrentio.test', builtin: true },
+  ];
+
+  try {
+    const result = await getStreams('movie', 'tt1375666', undefined, undefined, { addons });
+    assert.equal(asked.length, 2);
+    // shared.mp4 aparece en los dos addons: una sola vez
+    assert.equal(
+      result.directStreams.filter((s) => s.url === 'https://cdn.test/shared.mp4').length,
+      1
+    );
+    assert.equal(result.directStreams.length, 3);
+    const labels = new Set(result.directStreams.map((s) => s.addonLabel));
+    assert.deepEqual([...labels].sort(), ['Addon A', 'Addon B']);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearStreamCache();
+  }
+});
+
+test('getStreams sobrevive cuando un addon falla y devuelve lo del otro', async () => {
+  clearStreamCache();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: any) => {
+    const url = String(input);
+    if (url.includes('falla.test')) return new Response('boom', { status: 500 });
+    return new Response(
+      JSON.stringify({
+        streams: [{ name: '720p', title: 'Audio Latino [FREE]\nVidPlay - Notorrent', url: 'https://cdn.test/ok.mp4' }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  const addons = [
+    { id: 'a', label: 'Rota', baseUrl: 'https://falla.test', builtin: true },
+    { id: 'b', label: 'Buena', baseUrl: 'https://buena.test', builtin: true },
+  ];
+
+  try {
+    const result = await getStreams('movie', 'tt1375666', undefined, undefined, { addons });
+    assert.equal(result.directStreams.length, 1);
+    assert.equal(result.directStreams[0].addonLabel, 'Buena');
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearStreamCache();
+  }
+});
+
+test('dedupeStreams conserva la primera aparicion de cada clave', () => {
+  const mk = classifyAndParseStream;
+  const a = mk({ name: '720p', title: 'Audio Latino [FREE]\nVidPlay - Notorrent', url: 'https://x/1.mp4' }, 0);
+  const b = mk({ name: '720p', title: 'Audio Latino [FREE]\nVidPlay - Notorrent', url: 'https://x/1.mp4' }, 1);
+  const c = mk({ name: '720p', title: 'Audio Latino [FREE]\nVidPlay - Notorrent', url: 'https://x/2.mp4' }, 2);
+  const out = dedupeStreams([a, b, c]);
+  assert.equal(out.length, 2);
+  assert.equal(out[0].url, 'https://x/1.mp4');
 });

@@ -44,6 +44,9 @@ export interface ParsedStream {
   isTrial: boolean;
   isHls: boolean;
   notWebReady: boolean;
+  /** Addon Stremio que entregó esta fuente. */
+  addonId?: string;
+  addonLabel?: string;
 }
 
 export interface StreamsResult {
@@ -103,7 +106,8 @@ export function buildStreamEndpointUrl(
   mediaType: StreamMediaType,
   externalId: string,
   season?: number,
-  episode?: number
+  episode?: number,
+  baseUrl: string = STREAM_BASE_URL
 ): string {
   const cleanId = externalId.trim();
   if (!VALID_VIDEO_ID_REGEX.test(cleanId)) {
@@ -121,7 +125,120 @@ export function buildStreamEndpointUrl(
   }
 
   const encodedId = encodeURIComponent(videoId).replace(/%3A/g, ':');
-  return `${STREAM_BASE_URL}/stream/${mediaType}/${encodedId}.json`;
+  const base = baseUrl.replace(/\/+$/, '').replace(/\/manifest\.json$/i, '');
+  return `${base}/stream/${mediaType}/${encodedId}.json`;
+}
+
+export interface StreamAddon {
+  id: string;
+  label: string;
+  baseUrl: string;
+  builtin: boolean;
+}
+
+/** Addons que se consultan por defecto, en orden de prioridad de resultados. */
+export const BUILTIN_STREAM_ADDONS: readonly StreamAddon[] = [
+  {
+    id: 'notorrent',
+    label: 'NoTorrent',
+    baseUrl: STREAM_BASE_URL,
+    builtin: true,
+  },
+  {
+    id: 'torrentio',
+    label: 'Torrentio',
+    baseUrl: 'https://torrentio.strem.fun',
+    builtin: true,
+  },
+] as const;
+
+const CUSTOM_ADDONS_KEY = 'cineflux_stream_addons';
+
+export function normalizeAddonBaseUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  const path = parsed.pathname.replace(/\/+$/, '');
+  const withoutManifest = path.replace(/\/manifest\.json$/i, '');
+  return `${parsed.origin}${withoutManifest}`;
+}
+
+function addonLabelFromUrl(baseUrl: string): string {
+  try {
+    const host = new URL(baseUrl).hostname.replace(/^www\./, '');
+    return host;
+  } catch {
+    return baseUrl;
+  }
+}
+
+function readCustomAddons(): StreamAddon[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(CUSTOM_ADDONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Array<{ baseUrl?: string }>;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => normalizeAddonBaseUrl(String(item?.baseUrl ?? '')))
+      .filter((base): base is string => Boolean(base))
+      .map((base) => ({
+        id: `custom:${base}`,
+        label: addonLabelFromUrl(base),
+        baseUrl: base,
+        builtin: false,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function writeCustomAddons(addons: StreamAddon[]): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(
+      CUSTOM_ADDONS_KEY,
+      JSON.stringify(addons.filter((a) => !a.builtin).map((a) => ({ baseUrl: a.baseUrl })))
+    );
+  } catch {
+    // Sin almacenamiento disponible: los addons quedan sólo en memoria.
+  }
+}
+
+/** Addons activos: los de fábrica más los que agregó el perfil. */
+export function getStreamAddons(): StreamAddon[] {
+  return [...BUILTIN_STREAM_ADDONS, ...readCustomAddons()];
+}
+
+/** Agrega un addon por URL de manifest. Devuelve null si la URL no sirve. */
+export function addStreamAddon(rawUrl: string): StreamAddon[] | null {
+  const base = normalizeAddonBaseUrl(rawUrl);
+  if (!base) return null;
+  const current = getStreamAddons();
+  if (current.some((a) => a.baseUrl === base)) return current;
+  const next = [
+    ...current,
+    {
+      id: `custom:${base}`,
+      label: addonLabelFromUrl(base),
+      baseUrl: base,
+      builtin: false,
+    },
+  ];
+  writeCustomAddons(next);
+  return next;
+}
+
+export function removeStreamAddon(id: string): StreamAddon[] {
+  const next = getStreamAddons().filter((a) => a.id !== id || a.builtin);
+  writeCustomAddons(next);
+  return next;
 }
 
 function detectLanguage(text: string): {
@@ -330,9 +447,15 @@ export function sortDirectStreams(streams: ParsedStream[]): ParsedStream[] {
 }
 
 export function parseAndOrganizeStreams(
-  rawStreams: StremioRawStream[]
+  rawStreams: StremioRawStream[],
+  addon?: { id: string; label: string }
 ): Omit<StreamsResult, 'endpointUrl'> {
-  const allStreams = rawStreams.map((raw, idx) => classifyAndParseStream(raw, idx));
+  const allStreams = rawStreams.map((raw, idx) => {
+    const parsed = classifyAndParseStream(raw, idx);
+    return addon
+      ? { ...parsed, addonId: addon.id, addonLabel: addon.label }
+      : parsed;
+  });
   const directStreams = sortDirectStreams(
     allStreams.filter((s) => s.kind === 'directo')
   );
@@ -347,97 +470,146 @@ export function parseAndOrganizeStreams(
   };
 }
 
+export function dedupeStreams(streams: ParsedStream[]): ParsedStream[] {
+  const seen = new Set<string>();
+  const out: ParsedStream[] = [];
+  for (const stream of streams) {
+    const key = [
+      stream.url ?? stream.infoHash ?? '',
+      stream.resolution,
+      stream.languageGroup,
+      stream.server,
+    ].join('|');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(stream);
+  }
+  return out;
+}
+
+async function fetchAddonStreams(
+  addon: StreamAddon,
+  mediaType: StreamMediaType,
+  externalId: string,
+  season?: number,
+  episode?: number
+): Promise<StremioRawStream[]> {
+  const url = buildStreamEndpointUrl(
+    mediaType,
+    externalId,
+    season,
+    episode,
+    addon.baseUrl
+  );
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  if (!response.ok) {
+    throw new StreamFetchError(
+      'http',
+      `${addon.label} respondió HTTP ${response.status}`,
+      url,
+      response.status
+    );
+  }
+  const data = (await response.json()) as StremioStreamsResponse;
+  return Array.isArray(data?.streams) ? data.streams : [];
+}
+
 export async function getStreams(
   mediaType: StreamMediaType,
   externalId: string,
   season?: number,
   episode?: number,
-  options?: { bypassCache?: boolean }
+  options?: { bypassCache?: boolean; addons?: StreamAddon[] }
 ): Promise<StreamsResult> {
+  const addons = options?.addons ?? getStreamAddons();
   const endpointUrl = buildStreamEndpointUrl(
     mediaType,
     externalId,
     season,
-    episode
+    episode,
+    addons[0]?.baseUrl ?? STREAM_BASE_URL
   );
+  const cacheKey = `${endpointUrl}::${addons.map((a) => a.baseUrl).join(',')}`;
 
   const bypassCache = Boolean(options?.bypassCache);
   if (!bypassCache) {
-    const cached = streamCache.get(endpointUrl);
+    const cached = streamCache.get(cacheKey);
     if (cached && isStreamCacheFresh(cached)) return cached.result;
-    if (cached) streamCache.delete(endpointUrl);
+    if (cached) streamCache.delete(cacheKey);
 
-    const existingFlight = inFlightStreams.get(endpointUrl);
+    const existingFlight = inFlightStreams.get(cacheKey);
     if (existingFlight) return existingFlight;
   }
 
   const request = (async (): Promise<StreamsResult> => {
-    let response: Response;
-    try {
-      response = await fetch(endpointUrl, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-        },
-      });
-    } catch {
-      throw new StreamFetchError(
-        'cors',
-        'El navegador bloqueó la petición por CORS o no hay conexión con el servidor de fuentes.',
-        endpointUrl
-      );
-    }
+    const settled = await Promise.allSettled(
+      addons.map((addon) =>
+        fetchAddonStreams(addon, mediaType, externalId, season, episode)
+      )
+    );
 
-    if (!response.ok) {
-      let detail = response.statusText || `HTTP ${response.status}`;
-      try {
-        const errJson = (await response.json()) as { error?: string; detail?: string };
-        if (errJson?.error) {
-          detail = errJson.detail
-            ? `${errJson.error} — ${errJson.detail}`
-            : errJson.error;
+    const merged: StremioRawStream[] = [];
+    const failures: StreamFetchError[] = [];
+    settled.forEach((entry, index) => {
+      if (entry.status === 'fulfilled') {
+        const addon = addons[index];
+        for (const raw of entry.value) {
+          merged.push({ ...raw, __addonId: addon.id, __addonLabel: addon.label });
         }
-      } catch {
-        // Ignore JSON parse error on error response
+        return;
       }
-      throw new StreamFetchError(
-        'http',
-        `El servidor de fuentes respondió HTTP ${response.status}: ${detail}`,
-        endpointUrl,
-        response.status
+      const reason = entry.reason;
+      failures.push(
+        reason instanceof StreamFetchError
+          ? reason
+          : new StreamFetchError(
+              'cors',
+              'El navegador bloqueó la petición por CORS o no hay conexión con el servidor de fuentes.',
+              endpointUrl
+            )
       );
+    });
+
+    if (failures.length === addons.length && addons.length > 0) {
+      throw failures[0];
     }
 
-    const data = (await response.json()) as StremioStreamsResponse;
-    const rawList = Array.isArray(data?.streams) ? data.streams : [];
-    const organized = parseAndOrganizeStreams(rawList);
+    const parsed = merged.map((raw, idx) => {
+      const base = classifyAndParseStream(raw, idx);
+      const addonId = (raw as { __addonId?: string }).__addonId;
+      const addonLabel = (raw as { __addonLabel?: string }).__addonLabel;
+      return addonId || addonLabel ? { ...base, addonId, addonLabel } : base;
+    });
+
+    const directStreams = dedupeStreams(
+      sortDirectStreams(parsed.filter((s) => s.kind === 'directo'))
+    );
     const result: StreamsResult = {
       endpointUrl,
-      ...organized,
+      directStreams,
+      torrentStreams: parsed.filter((s) => s.kind === 'torrent'),
+      externalNotices: parsed.filter((s) => s.kind === 'externo'),
+      allStreams: parsed,
     };
 
-    if (result.directStreams.length > 0) {
-      const now = Date.now();
-      streamCache.set(endpointUrl, {
-        result,
-        storedAt: now,
-        expiresAt: now + STREAM_CACHE_TTL_MS,
-      });
-    } else {
-      // Sin fuentes directas no se descarta del todo: cachear evita
-      // martillar el addon cuando el título simplemente no tiene espejos.
-      const now = Date.now();
-      streamCache.set(endpointUrl, {
-        result,
-        storedAt: now,
-        expiresAt: now + STREAM_EMPTY_CACHE_TTL_MS,
-      });
-    }
+    const now = Date.now();
+    streamCache.set(cacheKey, {
+      result,
+      storedAt: now,
+      expiresAt:
+        now +
+        (result.directStreams.length > 0
+          ? STREAM_CACHE_TTL_MS
+          : STREAM_EMPTY_CACHE_TTL_MS),
+    });
     return result;
   })().finally(() => {
-    inFlightStreams.delete(endpointUrl);
+    inFlightStreams.delete(cacheKey);
   });
 
-  inFlightStreams.set(endpointUrl, request);
+  inFlightStreams.set(cacheKey, request);
   return request;
 }
