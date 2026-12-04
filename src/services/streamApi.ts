@@ -106,26 +106,29 @@ function detectLanguage(text: string): {
   flag: string;
   label: string;
 } {
-  if (text.includes('🇲🇽') || /\blatino\b/i.test(text)) {
-    return { group: 'latino', flag: '🇲🇽', label: 'Audio Latino' };
-  }
-  if (text.includes('🇪🇸') || /\bcastellano\b|\bespañol\b/i.test(text)) {
-    return { group: 'castellano', flag: '🇪🇸', label: 'Audio Castellano' };
+  if (text.includes('\u{1F1F2}\u{1F1FD}') || /\blatino\b/i.test(text)) {
+    return { group: 'latino', flag: 'LAT', label: 'Audio Latino' };
   }
   if (
-    text.includes('🌐') ||
+    text.includes('\u{1F1EA}\u{1F1F8}') ||
+    /\bcastellano\b|\bespañol\b/i.test(text)
+  ) {
+    return { group: 'castellano', flag: 'ESP', label: 'Audio Castellano' };
+  }
+  if (
+    text.includes('\u{1F310}') ||
     /\boriginal\b|\benglish\b|\bingl[eé]s\b|\bdual\b/i.test(text)
   ) {
-    return { group: 'original', flag: '🌐', label: 'Audio Original' };
+    return { group: 'original', flag: 'ORG', label: 'Audio Original' };
   }
-  if (text.includes('🇹🇷') || /t[uü]rk[cç]e/i.test(text)) {
-    return { group: 'other', flag: '🇹🇷', label: 'Türkçe Ses' };
+  if (text.includes('\u{1F1F9}\u{1F1F7}') || /t[uü]rk[cç]e/i.test(text)) {
+    return { group: 'other', flag: 'TR', label: 'Türkçe Ses' };
   }
   const flagMatch = text.match(/[\u{1F1E6}-\u{1F1FF}]{2}/u);
   if (flagMatch) {
-    return { group: 'other', flag: flagMatch[0], label: 'Otro idioma' };
+    return { group: 'other', flag: 'INT', label: 'Otro idioma' };
   }
-  return { group: 'other', flag: '🎬', label: 'Multi' };
+  return { group: 'other', flag: 'MULTI', label: 'Multi' };
 }
 
 function detectResolution(text: string): { label: string; rank: number } {
@@ -176,7 +179,7 @@ function detectServer(name: string, title: string): string {
     .replace(/\[FREE\s*TRIAL\]/gi, '')
     .replace(/\[(?:NEW\s+)?FREE\]/gi, '')
     .replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '')
-    .replace(/🌐|🎬|⚡|🔒|☑️/g, '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, '')
     .replace(/\b(4k|2160p|1080p|720p|480p|360p)\b/gi, '')
     .replace(/\b(MPV Player|VLC Player)\b/gi, '')
     .replace(/[-–|·]+/g, ' ')

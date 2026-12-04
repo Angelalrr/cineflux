@@ -1,6 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, ChevronDown, Play, Plus, ThumbsUp, X } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ListVideo,
+  Play,
+  Plus,
+  ThumbsUp,
+  X,
+} from 'lucide-react';
 import type { MediaItem, RowVariant } from '../types/tmdb';
 import {
   fetchAlternateBackdrop,
@@ -34,6 +42,7 @@ interface MovieCardProps {
   onToggleMyList: (item: MediaItem) => void;
   onPlay: (item: MediaItem) => void;
   onMoreInfo: (item: MediaItem) => void;
+  onOpenEpisodes?: (item: MediaItem) => void;
 }
 
 function MovieCardBase({
@@ -50,6 +59,7 @@ function MovieCardBase({
   onToggleMyList,
   onPlay,
   onMoreInfo,
+  onOpenEpisodes,
 }: MovieCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isPreviewScene, setIsPreviewScene] = useState(false);
@@ -466,6 +476,22 @@ function MovieCardBase({
                 </div>
 
                 <div className="flex items-center gap-1">
+                  {mediaType === 'tv' && onOpenEpisodes && (
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.88 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenEpisodes(item);
+                      }}
+                      aria-label={`Episodios de ${title}`}
+                      title="Episodios"
+                      className="w-7 h-7 rounded-full border border-white/60 hover:border-white bg-[#2A2A2A]/70 text-white flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <ListVideo className="w-3.5 h-3.5" />
+                    </motion.button>
+                  )}
+
                   {variant === 'continue' && onRemoveProgress && (
                     <motion.button
                       type="button"

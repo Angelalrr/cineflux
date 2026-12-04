@@ -21,6 +21,7 @@ interface RowCarouselProps {
   onToggleMyList: (item: MediaItem) => void;
   onPlay: (item: MediaItem) => void;
   onMoreInfo: (item: MediaItem) => void;
+  onOpenEpisodes?: (item: MediaItem) => void;
 }
 
 function RowCarouselBase({
@@ -35,6 +36,7 @@ function RowCarouselBase({
   onToggleMyList,
   onPlay,
   onMoreInfo,
+  onOpenEpisodes,
 }: RowCarouselProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [totalPages, setTotalPages] = useState(1);
@@ -156,6 +158,7 @@ function RowCarouselBase({
                     onToggleMyList={onToggleMyList}
                     onPlay={onPlay}
                     onMoreInfo={onMoreInfo}
+                    onOpenEpisodes={onOpenEpisodes}
                   />
                 );
               })}

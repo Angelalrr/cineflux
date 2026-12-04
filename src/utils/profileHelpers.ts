@@ -54,6 +54,15 @@ export function resolveAvatarBgColor(
   return AVATAR_GALLERY.find((opt) => opt.url === avatarUrl)?.bgColor;
 }
 
+export function isValidProfilePin(pin?: string | null): boolean {
+  return typeof pin === 'string' && /^\d{4}$/.test(pin);
+}
+
+export function verifyProfilePin(profile: Profile, enteredPin: string): boolean {
+  if (!isValidProfilePin(profile.pin)) return true;
+  return profile.pin === enteredPin;
+}
+
 export function addOrUpdateProfile(
   profiles: Profile[],
   candidate: Profile
@@ -69,6 +78,7 @@ export function addOrUpdateProfile(
   const normalized: Profile = {
     ...candidate,
     name: trimmedName,
+    pin: isValidProfilePin(candidate.pin) ? candidate.pin : undefined,
     favoriteGenres: normalizedGenres,
   };
   const exists = profiles.some((p) => p.id === normalized.id);

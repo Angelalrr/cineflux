@@ -20,6 +20,8 @@ function hydrateProfile(p: Partial<Profile>, fallbackIndex: number): Profile {
     avatarBg: p.avatarBg ?? fallback.avatarBg,
     language: p.language || 'Español',
     isKids: Boolean(p.isKids),
+    pin:
+      typeof p.pin === 'string' && /^\d{4}$/.test(p.pin) ? p.pin : undefined,
     favoriteGenres:
       Array.isArray(p.favoriteGenres) && p.favoriteGenres.length > 0
         ? p.favoriteGenres.slice(0, 3)

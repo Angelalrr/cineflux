@@ -17,6 +17,7 @@ import {
   inferMediaType,
 } from '../utils/mediaHelpers';
 import { CinefluxCMark } from './NetflixBrand';
+import { MediaLogoTitle } from './MediaLogoTitle';
 
 interface HeroBillboardProps {
   items: MediaItem[];
@@ -348,13 +349,17 @@ export function HeroBillboard({
             </span>
           </motion.div>
 
-          {/* Cinematic Title */}
-          <motion.h1
-            variants={HERO_STAGGER_ITEM}
-            className="text-[34px] sm:text-[46px] lg:text-[56px] font-extrabold leading-[1.06] tracking-[-0.02em] text-white netflix-title-shadow mb-3.5 text-balance"
-          >
-            {title}
-          </motion.h1>
+          {/* Official Transparent PNG Title Logo with Cinematic Typography Fallback */}
+          <motion.div variants={HERO_STAGGER_ITEM} className="mb-3.5">
+            <MediaLogoTitle
+              tmdbId={activeItem.id}
+              mediaType={mediaType}
+              title={title}
+              as="h1"
+              logoClassName="max-h-[120px] md:max-h-[150px] w-auto max-w-[290px] sm:max-w-[400px] object-contain object-left drop-shadow-[0_4px_14px_rgba(0,0,0,0.85)]"
+              fallbackClassName="text-[34px] sm:text-[46px] lg:text-[56px] font-extrabold leading-[1.06] tracking-[-0.02em] text-white netflix-title-shadow text-balance"
+            />
+          </motion.div>
 
           {/* Red TOP 10 Badge */}
           <motion.div

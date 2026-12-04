@@ -55,7 +55,7 @@ test('classifyAndParseStream parses real Notorrent streams including [NEW FREE],
   assert.equal(trialPremium.isTrial, true);
   assert.equal(trialPremium.server, 'Premium');
   assert.equal(trialPremium.playerHint, 'MPV Player');
-  assert.equal(trialPremium.languageFlag, '🇲🇽');
+  assert.equal(trialPremium.languageFlag, 'LAT');
 
   const notice = classifyAndParseStream(
     { name: '🔒 4K/1080p', title: '9 Premium Streams Available\n🇬🇧🇲🇽 🇹🇷' },

@@ -7,8 +7,10 @@ import {
   buildRelatedSearchSuggestions,
   filterKidsMedia,
   getGenreDisplayLabel,
+  isValidProfilePin,
   removeProfileById,
   toggleFavoriteGenre,
+  verifyProfilePin,
 } from './profileHelpers';
 
 test('addOrUpdateProfile enforces max 5 profiles and updates existing profiles', () => {
@@ -33,8 +35,21 @@ test('addOrUpdateProfile enforces max 5 profiles and updates existing profiles',
   const updated = addOrUpdateProfile(list, {
     ...list[0],
     name: 'Alex Pro',
+    pin: '1234',
   });
   assert.equal(updated[0].name, 'Alex Pro');
+  assert.equal(updated[0].pin, '1234');
+});
+
+test('PIN helpers validate 4 digits and verify against profile PIN', () => {
+  assert.equal(isValidProfilePin('1234'), true);
+  assert.equal(isValidProfilePin('123'), false);
+  assert.equal(isValidProfilePin('12ab'), false);
+
+  const locked = { ...DEFAULT_PROFILES[0], pin: '4820' };
+  assert.equal(verifyProfilePin(locked, '4820'), true);
+  assert.equal(verifyProfilePin(locked, '0000'), false);
+  assert.equal(verifyProfilePin(DEFAULT_PROFILES[0], '9999'), true);
 });
 
 test('toggleFavoriteGenre caps selections at 3 and rotates cleanly', () => {

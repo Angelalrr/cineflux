@@ -1,8 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, ChevronDown, LogOut, Pencil, Search, X } from 'lucide-react';
+import {
+  Bell,
+  ChevronDown,
+  Lock,
+  LogOut,
+  Pencil,
+  Search,
+  Shuffle,
+  X,
+} from 'lucide-react';
 import type { NavSection } from '../types/tmdb';
 import type { Profile } from '../types/profile';
+import { isValidProfilePin } from '../utils/profileHelpers';
 import { CinefluxLogo } from './NetflixBrand';
 import { ProfileAvatarImg } from './WhoIsWatching';
 
@@ -12,11 +22,13 @@ interface NavbarProps {
   searchQuery: string;
   onSearchChange: (value: string) => void;
   myListCount: number;
+  remindersCount?: number;
   profiles: Profile[];
   activeProfile: Profile;
   onSwitchProfile: (id: string) => void;
   onManageProfiles: () => void;
   onSignOut: () => void;
+  onShufflePlay: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string }> = [
@@ -33,11 +45,13 @@ export function Navbar({
   searchQuery,
   onSearchChange,
   myListCount,
+  remindersCount = 0,
   profiles,
   activeProfile,
   onSwitchProfile,
   onManageProfiles,
   onSignOut,
+  onShufflePlay,
 }: NavbarProps) {
   const [isScrolled, setIsScrolled] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -222,6 +236,17 @@ export function Navbar({
                     {item.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onShufflePlay();
+                  }}
+                  className="w-full text-left px-4 py-2.5 text-sm text-[#E5E5E5] hover:text-white hover:bg-white/5 border-t border-white/10 flex items-center gap-2"
+                >
+                  <Shuffle className="w-4 h-4 text-[#E50914]" />
+                  <span>Reproducir algo</span>
+                </button>
               </motion.div>
             )}
           </AnimatePresence>
@@ -303,6 +328,18 @@ export function Navbar({
           </AnimatePresence>
         </div>
 
+        {/* Single "Reproducir algo" Smart Shuffle CTA */}
+        <button
+          type="button"
+          onClick={onShufflePlay}
+          title="Reproducir algo elegido para ti"
+          aria-label="Reproducir algo"
+          className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[4px] bg-white/10 hover:bg-white/20 border border-white/15 text-[12px] font-semibold text-white cursor-pointer transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95"
+        >
+          <Shuffle className="w-3.5 h-3.5 text-[#E50914]" />
+          <span className="hidden xl:inline">Reproducir algo</span>
+        </button>
+
         {/* Colorful NIÑOS Badge when Kids Profile is Active */}
         {activeProfile.isKids && (
           <span className="px-2 py-0.5 text-[11px] font-black tracking-wider bg-gradient-to-r from-[#00A8E8] via-[#0071EB] to-[#2ECC71] text-white rounded-[3px] shadow-sm select-none shrink-0">
@@ -310,7 +347,7 @@ export function Navbar({
           </span>
         )}
 
-        {/* Notifications Bell */}
+        {/* Notifications / Reminders Bell */}
         <button
           type="button"
           onClick={() => {
@@ -318,10 +355,16 @@ export function Navbar({
             setSearchOpen(false);
             onSelectSection('novedades');
           }}
-          aria-label="Novedades populares"
-          className="hidden sm:inline-flex text-white hover:text-[#B3B3B3] cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-sm active:scale-90"
+          aria-label="Novedades y recordatorios"
+          title="Próximos estrenos y recordatorios"
+          className="relative hidden sm:inline-flex text-white hover:text-[#B3B3B3] cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-sm active:scale-90"
         >
           <Bell className="w-[20px] h-[20px]" strokeWidth={2} />
+          {remindersCount > 0 && (
+            <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#E50914] text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
+              {remindersCount}
+            </span>
+          )}
         </button>
 
         {/* Profile Avatar + Hover/Click Dropdown */}
@@ -383,6 +426,12 @@ export function Navbar({
                           />
                         </div>
                         <span className="truncate flex-1">{profile.name}</span>
+                        {isValidProfilePin(profile.pin) && (
+                          <Lock
+                            aria-label="Protegido con PIN"
+                            className="w-3.5 h-3.5 text-[#808080] shrink-0"
+                          />
+                        )}
                         {profile.isKids && (
                           <span className="text-[9px] font-black px-1 py-0.5 bg-[#00A8E8] text-black rounded-[2px]">
                             NIÑOS

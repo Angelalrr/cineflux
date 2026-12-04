@@ -12,10 +12,13 @@ import {
   FastForward,
   Film,
   Flag,
+  FolderOpen,
   Pause,
   Play,
   RefreshCw,
   Server,
+  Shuffle,
+  SkipForward,
   Volume1,
   Volume2,
   VolumeX,
@@ -24,7 +27,9 @@ import type { MediaDetails, PlaybackTarget } from '../types/tmdb';
 import {
   fetchImdbId,
   fetchMediaDetails,
+  fetchMediaLogoPath,
   fetchTvSeasonDetails,
+  getCachedMediaLogoPath,
   getImageUrl,
 } from '../services/tmdb';
 import {
@@ -38,6 +43,13 @@ import {
   StreamFetchError,
   type ParsedStream,
 } from '../services/streamApi';
+import {
+  fetchWyzieVttCues,
+  getStoredWyzieApiKey,
+  searchWyzieSubtitles,
+  setStoredWyzieApiKey,
+  type WyzieSubtitleTrack,
+} from '../services/subtitlesApi';
 import { getMediaTitle } from '../utils/mediaHelpers';
 import {
   buildVlcUrl,
@@ -54,6 +66,12 @@ import {
   type SeekRecoveryStage,
   type SubtitleChoice,
 } from '../utils/playerEngineHelpers';
+import {
+  findActiveSubtitleCues,
+  parseSrtOrVtt,
+  type SubtitleCue,
+  type SubtitleSize,
+} from '../utils/subtitleParser';
 import {
   formatResumeToastMessage,
   shouldAutoResume,
@@ -95,9 +113,11 @@ interface NextEpisodeInfo {
 
 interface VideoPlayerModalProps {
   target: PlaybackTarget;
+  logoUrl?: string | null;
   savedProgress?: WatchProgressItem | null;
   onSaveProgress?: (payload: SaveProgressPayload) => void;
   onTargetChange?: (nextTarget: PlaybackTarget) => void;
+  onShuffleNext?: () => void;
   onClose: () => void;
   onWatchTrailer?: () => void;
 }
@@ -106,13 +126,16 @@ type ActiveMenu = 'episodes' | 'audio' | 'speed' | 'report' | null;
 
 export function VideoPlayerModal({
   target,
+  logoUrl: logoUrlProp,
   savedProgress,
   onSaveProgress,
   onTargetChange,
+  onShuffleNext,
   onClose,
   onWatchTrailer,
 }: VideoPlayerModalProps) {
   const title = getMediaTitle(target.item);
+  const tmdbMediaType = target.mediaType === 'series' ? 'tv' : 'movie';
   const backdropUrl = getImageUrl(
     target.item.backdrop_path || target.item.poster_path,
     'w1280'
@@ -121,6 +144,13 @@ export function VideoPlayerModal({
     target.item.backdrop_path || target.item.poster_path,
     'w300'
   );
+  const [resolvedLogoUrl, setResolvedLogoUrl] = useState<string | null>(() => {
+    const provided = logoUrlProp ?? target.logoUrl;
+    if (provided) return provided;
+    const cachedPath = getCachedMediaLogoPath(target.item.id, tmdbMediaType);
+    return cachedPath ? getImageUrl(cachedPath, 'w500') : null;
+  });
+  const [logoImgError, setLogoImgError] = useState(false);
 
   // Stream resolution & multi-format engine state
   const [fetchingStreams, setFetchingStreams] = useState(true);
@@ -154,6 +184,22 @@ export function VideoPlayerModal({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [subtitleChoice, setSubtitleChoice] = useState<SubtitleChoice>('off');
   const [hasTextTracks, setHasTextTracks] = useState(false);
+  const [wyzieApiKey, setWyzieApiKey] = useState<string>(() =>
+    getStoredWyzieApiKey()
+  );
+  const [wyzieTracks, setWyzieTracks] = useState<WyzieSubtitleTrack[]>([]);
+  const [wyzieSearching, setWyzieSearching] = useState(false);
+  const [wyzieError, setWyzieError] = useState<string | null>(null);
+  const [wyzieLoadingTrackId, setWyzieLoadingTrackId] = useState<string | null>(
+    null
+  );
+  const [activeWyzieTrackId, setActiveWyzieTrackId] = useState<string | null>(
+    null
+  );
+  const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
+  const [externalSubActive, setExternalSubActive] = useState(false);
+  const [externalSubLabel, setExternalSubLabel] = useState<string | null>(null);
+  const [subtitleSize, setSubtitleSize] = useState<SubtitleSize>('md');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [nextHoverPreview, setNextHoverPreview] = useState(false);
 
@@ -202,8 +248,12 @@ export function VideoPlayerModal({
   const [currentEpisodeOverview, setCurrentEpisodeOverview] = useState<
     string | undefined
   >(undefined);
+  const currentTargetKey = `${target.item.id}-${target.mediaType}-${target.season ?? 0}-${target.episode ?? 0}`;
+  const [activeTargetKey, setActiveTargetKey] = useState(currentTargetKey);
   const [creditsDismissed, setCreditsDismissed] = useState(false);
-  const [nextCountdown, setNextCountdown] = useState(10);
+  const [endedNextActive, setEndedNextActive] = useState(false);
+  const [isSwappingSource, setIsSwappingSource] = useState(false);
+  const [nextCountdown, setNextCountdown] = useState(5);
   const [resumeToast, setResumeToast] = useState<string | null>(null);
   const [skipFeedback, setSkipFeedback] = useState<string | null>(null);
   const [seekRecoveryNonce, setSeekRecoveryNonce] = useState(0);
@@ -451,6 +501,17 @@ export function VideoPlayerModal({
   // Fetch streams, IMDb ID, skip timestamps, and next episode metadata
   useEffect(() => {
     let cancelled = false;
+    attemptTokenRef.current += 1;
+    const existingVideo = videoRef.current;
+    if (existingVideo && existingVideo.currentSrc) {
+      try {
+        existingVideo.pause();
+        existingVideo.removeAttribute('src');
+        existingVideo.load();
+      } catch {
+        // Ignore media reset errors
+      }
+    }
     setFetchingStreams(true);
     setFetchError(null);
     setAllSourcesExhausted(false);
@@ -466,13 +527,24 @@ export function VideoPlayerModal({
     setCurrentEpisodeName(undefined);
     setCurrentEpisodeOverview(undefined);
     setCreditsDismissed(false);
-    setNextCountdown(10);
+    setEndedNextActive(false);
+    setIsSwappingSource(false);
+    setNextCountdown(5);
+    hasAutoAdvancedNextRef.current = false;
+    setWyzieTracks([]);
+    setWyzieError(null);
+    setWyzieLoadingTrackId(null);
+    setActiveWyzieTrackId(null);
+    setSubtitleCues([]);
+    setExternalSubActive(false);
+    setExternalSubLabel(null);
     setCurrentTime(0);
     setScrubTime(null);
     scrubTimeRef.current = null;
     setDuration(0);
     setBufferedEnd(0);
     setIsPlaying(false);
+    setActiveTargetKey(currentTargetKey);
     setLocalFileInfo((prev) => {
       if (prev?.url) URL.revokeObjectURL(prev.url);
       return null;
@@ -517,6 +589,27 @@ export function VideoPlayerModal({
     const tmdbType = target.mediaType === 'series' ? 'tv' : 'movie';
     const currentSeason = target.season ?? 1;
     const currentEpisode = target.episode ?? 1;
+
+    const providedLogo = logoUrlProp ?? target.logoUrl ?? null;
+    const cachedLogoPath = getCachedMediaLogoPath(target.item.id, tmdbType);
+    setLogoImgError(false);
+    setResolvedLogoUrl(
+      providedLogo || (cachedLogoPath ? getImageUrl(cachedLogoPath, 'w500') : null)
+    );
+
+    if (!providedLogo && cachedLogoPath === undefined) {
+      void fetchMediaLogoPath(target.item.id, tmdbType)
+        .then((path) => {
+          if (!cancelled) {
+            setResolvedLogoUrl(path ? getImageUrl(path, 'w500') : null);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setResolvedLogoUrl(null);
+          }
+        });
+    }
 
     if (target.mediaType === 'series') {
       (async () => {
@@ -714,6 +807,7 @@ export function VideoPlayerModal({
         if (nextUntested && nextUntested.url) {
           seekTriedStreamIdsRef.current.add(nextUntested.id);
           pendingManualSeekRef.current = failedTargetTime;
+          setIsSwappingSource(true);
           setActiveAttempt({ streamId: nextUntested.id, engine: 'native' });
           return;
         }
@@ -742,6 +836,7 @@ export function VideoPlayerModal({
                 ) ?? fresh.directStreams[0];
               setStreams(fresh.directStreams);
               pendingManualSeekRef.current = failedTargetTime;
+              setIsSwappingSource(true);
               setActiveAttempt({ streamId: matching.id, engine: 'native' });
               setSeekRecoveryNonce((n) => n + 1);
               return;
@@ -752,6 +847,7 @@ export function VideoPlayerModal({
         }
 
         // 3. Server rejects Range jumps completely -> restore lastSafeTimeRef and keep playing cleanly
+        setIsSwappingSource(false);
         const video = videoRef.current;
         if (attemptTokenRef.current === token && video) {
           if ((video.error || video.readyState < 2) && activeSourceUrlRef.current) {
@@ -810,6 +906,7 @@ export function VideoPlayerModal({
 
       if (!next) {
         exhaustedStreamIdsRef.current.add(failedAttempt.streamId);
+        setIsSwappingSource(false);
         setAllSourcesExhausted(true);
         return;
       }
@@ -1167,6 +1264,7 @@ export function VideoPlayerModal({
           const resumeAt =
             video.currentTime || latestPlaybackRef.current.currentTime || 0;
           const wasPlaying = !video.paused && !video.ended;
+          setIsSwappingSource(true);
           pendingBlobSwapRef.current = {
             time: resumeAt,
             play: wasPlaying,
@@ -1267,6 +1365,7 @@ export function VideoPlayerModal({
         latestPlaybackRef.current.currentTime = safeSwapTime;
         lastSafeTimeRef.current = safeSwapTime;
       }
+      setIsSwappingSource(false);
       if (swap.play) {
         void video.play().catch(() => {});
       }
@@ -1331,6 +1430,7 @@ export function VideoPlayerModal({
   }, [localFileInfo, showToastMessage, target.episode, target.mediaType, target.season]);
 
   const handleCanPlay = useCallback(() => {
+    setIsSwappingSource(false);
     setHasPlayableStream(true);
     hasPlayableRef.current = true;
     hasStartedRef.current = true;
@@ -1728,6 +1828,7 @@ export function VideoPlayerModal({
   );
 
   const showNextCard =
+    activeTargetKey === currentTargetKey &&
     Boolean(nextEpisodeInfo) &&
     Boolean(onTargetChange) &&
     !creditsDismissed &&
@@ -1735,12 +1836,16 @@ export function VideoPlayerModal({
       skipSegments,
       displayedTime,
       duration,
-      target.mediaType
+      target.mediaType,
+      {
+        isSwappingSource,
+        endedForNext: endedNextActive,
+      }
     );
 
   useEffect(() => {
     if (!showNextCard) {
-      setNextCountdown(10);
+      setNextCountdown(5);
       hasAutoAdvancedNextRef.current = false;
       return;
     }
@@ -1809,6 +1914,7 @@ export function VideoPlayerModal({
     setActiveMenu(null);
     setAllSourcesExhausted(false);
     exhaustedStreamIdsRef.current = new Set();
+    setIsSwappingSource(true);
     setActiveAttempt({ streamId: stream.id, engine: 'native' });
   };
 
@@ -1874,6 +1980,87 @@ export function VideoPlayerModal({
     }
   };
 
+  const handleChangeWyzieApiKey = (nextKey: string) => {
+    setWyzieApiKey(nextKey);
+    setStoredWyzieApiKey(nextKey);
+    if (wyzieError) setWyzieError(null);
+  };
+
+  const handleSearchWyzie = async (keyOverride?: string) => {
+    const keyToUse = (keyOverride ?? wyzieApiKey).trim();
+    if (!keyToUse) {
+      setWyzieError('Ingresa tu API Key de Wyzie Subs para buscar.');
+      return;
+    }
+    setStoredWyzieApiKey(keyToUse);
+    setWyzieSearching(true);
+    setWyzieError(null);
+    try {
+      const tracks = await searchWyzieSubtitles({
+        imdbId: resolvedImdbId,
+        tmdbId: target.item.id,
+        mediaType: target.mediaType,
+        season: target.season,
+        episode: target.episode,
+        apiKey: keyToUse,
+      });
+      setWyzieTracks(tracks);
+      if (tracks.length === 0) {
+        setWyzieError('No se encontraron subtítulos disponibles en Wyzie para este título.');
+      }
+    } catch (err) {
+      setWyzieError(
+        err instanceof Error
+          ? err.message
+          : 'Error al consultar Wyzie Subs.'
+      );
+    } finally {
+      setWyzieSearching(false);
+    }
+  };
+
+  const handleSelectWyzieTrack = async (track: WyzieSubtitleTrack) => {
+    setWyzieLoadingTrackId(track.id);
+    setWyzieError(null);
+    try {
+      const cues = await fetchWyzieVttCues(track.url);
+      setSubtitleCues(cues);
+      setExternalSubLabel(`${track.display} (${track.language.toUpperCase() || 'SUB'})`);
+      setExternalSubActive(true);
+      setActiveWyzieTrackId(track.id);
+      setSubtitleChoice('off');
+      showToastMessage(`Subtítulos activados: ${track.display}`, 2600);
+    } catch (err) {
+      setWyzieError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo cargar la pista seleccionada.'
+      );
+    } finally {
+      setWyzieLoadingTrackId(null);
+    }
+  };
+
+  const handleUploadSubtitleFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const cues = parseSrtOrVtt(text);
+      if (cues.length === 0) {
+        setWyzieError('El archivo seleccionado no contiene subtítulos .SRT o .VTT válidos.');
+        return;
+      }
+      setWyzieError(null);
+      setSubtitleCues(cues);
+      setExternalSubLabel(file.name);
+      setExternalSubActive(true);
+      setActiveWyzieTrackId(null);
+      setSubtitleChoice('off');
+      showToastMessage(`Subtítulos cargados: ${file.name} (${cues.length} líneas)`, 3000);
+    } catch {
+      setWyzieError('No se pudo leer el archivo de subtítulos.');
+    }
+  };
+
   const progressRatio = duration > 0 ? Math.min(1, displayedTime / duration) : 0;
   const bufferedRatio = duration > 0 ? Math.min(1, bufferedEnd / duration) : 0;
   const effectiveBufferedRatio = Math.max(bufferedRatio, blobCachePercent / 100);
@@ -1895,6 +2082,13 @@ export function VideoPlayerModal({
         }`
       : null;
 
+  const pauseEpisodeHeading =
+    target.mediaType === 'series'
+      ? `T${target.season ?? 1}:E${target.episode ?? 1}${
+          currentEpisodeName ? ` · ${currentEpisodeName}` : ''
+        }`
+      : null;
+
   const nextEpStillUrl = nextEpisodeInfo
     ? getImageUrl(nextEpisodeInfo.still_path, 'w300') || backdropUrl
     : null;
@@ -1906,6 +2100,17 @@ export function VideoPlayerModal({
     !hasPlayableStream &&
     !hasStartedRef.current &&
     !allSourcesExhausted;
+
+  const activeSubtitleCues = externalSubActive
+    ? findActiveSubtitleCues(subtitleCues, displayedTime)
+    : [];
+
+  const subtitleTextSizeClass =
+    subtitleSize === 'sm'
+      ? 'text-[15px] sm:text-[18px]'
+      : subtitleSize === 'lg'
+        ? 'text-[22px] sm:text-[30px]'
+        : 'text-[18px] sm:text-[23px]';
 
   return (
     <motion.div
@@ -1971,6 +2176,7 @@ export function VideoPlayerModal({
           setPausedIdle(false);
         }}
         onPlaying={() => {
+          setIsSwappingSource(false);
           hasStartedRef.current = true;
           setHasPlayableStream(true);
           hasPlayableRef.current = true;
@@ -1989,11 +2195,15 @@ export function VideoPlayerModal({
         }}
         onTimeUpdate={handleTimeUpdate}
         onEnded={() => {
+          if (isSwappingSource || pendingBlobSwapRef.current) return;
           setIsPlaying(false);
-          if (nextEpisodeInfo && onTargetChange) {
-            handlePlayNextEpisode();
-          } else if (duration > 0 && !localFileInfo) {
-            flushSaveProgress(duration, duration);
+          const vidDur = videoRef.current?.duration || duration;
+          if (vidDur > 0 && !localFileInfo) {
+            flushSaveProgress(vidDur, vidDur);
+          }
+          if (nextEpisodeInfo && onTargetChange && !creditsDismissed) {
+            setEndedNextActive(true);
+            setNextCountdown(5);
           }
         }}
         className="w-full h-full object-contain bg-black focus:outline-none"
@@ -2016,10 +2226,30 @@ export function VideoPlayerModal({
               {fetchingStreams
                 ? 'Priorizando Audio Latino y servidores [FREE]'
                 : currentStream
-                  ? `Probando ${currentStream.languageFlag} ${currentStream.server} (${currentStream.resolution})`
+                  ? `Probando [${currentStream.languageFlag}] ${currentStream.server} (${currentStream.resolution})`
                   : 'Preparando reproducción'}
             </p>
           </div>
+        </div>
+      )}
+
+      {/* Custom HTML/CSS Subtitle Overlay (lifted cleanly above HUD when controls visible) */}
+      {activeSubtitleCues.length > 0 && (
+        <div
+          aria-live="off"
+          data-testid="subtitle-overlay"
+          className={`pointer-events-none absolute inset-x-0 z-[25] flex flex-col items-center gap-1.5 px-6 text-center transition-all duration-200 ${
+            hideHud ? 'bottom-10' : 'bottom-[136px]'
+          }`}
+        >
+          {activeSubtitleCues.map((cue) => (
+            <div
+              key={cue.id}
+              className={`max-w-[min(92vw,840px)] px-3.5 py-1 rounded-[4px] bg-black/68 text-white font-semibold leading-snug whitespace-pre-line shadow-[0_2px_10px_rgba(0,0,0,0.9)] [text-shadow:0_2px_6px_rgba(0,0,0,0.95)] ${subtitleTextSizeClass}`}
+            >
+              {cue.text}
+            </div>
+          ))}
         </div>
       )}
 
@@ -2219,20 +2449,31 @@ export function VideoPlayerModal({
             onClick={() => togglePlayPause(true)}
             className="absolute inset-0 z-10 bg-black/55 flex items-center px-[7%] pointer-events-auto cursor-pointer"
           >
-            <div className="max-w-2xl space-y-2.5">
-              <p className="text-sm sm:text-base font-medium text-[#B3B3B3] tracking-wide">
+            <div className="max-w-2xl">
+              <p className="text-lg md:text-xl font-medium text-[#B3B3B3] mb-3">
                 Estás viendo
               </p>
-              <h2 className="text-3xl sm:text-5xl font-extrabold text-white leading-tight drop-shadow-lg">
-                {title}
-              </h2>
-              {episodeHeading && (
-                <p className="text-lg sm:text-xl font-bold text-white/90">
-                  {episodeHeading}
+              {resolvedLogoUrl && !logoImgError ? (
+                <img
+                  src={resolvedLogoUrl}
+                  alt={title}
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoImgError(true)}
+                  className="max-h-[110px] md:max-h-[150px] max-w-[320px] md:max-w-[460px] w-auto object-contain object-left mb-4 drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)]"
+                />
+              ) : (
+                <h2 className="text-3xl sm:text-5xl font-extrabold text-white leading-tight drop-shadow-lg mb-4">
+                  {title}
+                </h2>
+              )}
+              {pauseEpisodeHeading && (
+                <p className="text-lg sm:text-xl font-bold text-white/95 mb-2">
+                  {pauseEpisodeHeading}
                 </p>
               )}
               {(currentEpisodeOverview || target.item.overview) && (
-                <p className="text-sm sm:text-base text-[#D4D4D4] leading-relaxed line-clamp-3 pt-1 max-w-xl">
+                <p className="text-sm sm:text-base text-[#D2D2D2] leading-relaxed line-clamp-3 max-w-xl">
                   {currentEpisodeOverview || target.item.overview}
                 </p>
               )}
@@ -2379,7 +2620,7 @@ export function VideoPlayerModal({
                 <span
                   aria-hidden="true"
                   className="absolute left-0 top-0 bottom-0 bg-black/15 transition-all duration-1000 ease-linear"
-                  style={{ width: `${(nextCountdown / 10) * 100}%` }}
+                  style={{ width: `${(nextCountdown / 5) * 100}%` }}
                 />
                 <Play className="relative z-10 w-3.5 h-3.5 fill-black text-black" />
                 <span className="relative z-10">
@@ -2389,7 +2630,10 @@ export function VideoPlayerModal({
 
               <button
                 type="button"
-                onClick={() => setCreditsDismissed(true)}
+                onClick={() => {
+                  setCreditsDismissed(true);
+                  setEndedNextActive(false);
+                }}
                 className="px-3 py-2 rounded-[4px] bg-[#2B2B2B] hover:bg-[#3A3A3A] border border-white/20 text-white text-[13px] font-semibold cursor-pointer transition-colors shrink-0"
               >
                 Ver créditos
@@ -2407,46 +2651,54 @@ export function VideoPlayerModal({
           hideHud ? 'opacity-0 pointer-events-none' : 'opacity-100'
         }`}
       >
-        <ControlTooltip label="Volver a explorar" position="bottom">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleCloseWithSave();
-            }}
-            aria-label="Volver a explorar"
-            className="p-2 -ml-2 text-white hover:scale-110 transition-transform cursor-pointer focus:outline-none"
-          >
-            <ArrowLeft className="w-8 h-8 sm:w-9 sm:h-9" />
-          </button>
-        </ControlTooltip>
+        <div className="flex items-center gap-4">
+          <ControlTooltip label="Volver a explorar" position="bottom">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleCloseWithSave();
+              }}
+              aria-label="Volver a explorar"
+              className="p-2 -ml-2 text-white hover:scale-110 transition-transform cursor-pointer focus:outline-none"
+            >
+              <ArrowLeft className="w-8 h-8 sm:w-9 sm:h-9" />
+            </button>
+          </ControlTooltip>
 
-        {/* Discreet Top-Right Source Indicator, Buffer Download (⬇) & Flag/Local Menu (🚩) */}
-        <div className="relative flex items-center gap-2.5">
-          {localFileInfo ? (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[4px] bg-black/50 border border-white/15 text-[11px] font-semibold text-[#D4D4D4] max-w-[200px] truncate">
-              📁 {localFileInfo.name}
-            </span>
-          ) : (
-            currentStream && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setActiveMenu((m) => (m === 'audio' ? null : 'audio'));
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[4px] bg-black/45 hover:bg-black/75 border border-white/15 text-[11px] font-semibold text-[#D4D4D4] hover:text-white transition-colors cursor-pointer"
-              >
-                <span aria-hidden="true">{currentStream.languageFlag}</span>
-                <span>{currentStream.server}</span>
-                <span className="text-white/60">·</span>
-                <span>{currentStream.resolution}</span>
-                {resolvedImdbId && (
-                  <span className="sr-only">{resolvedImdbId}</span>
-                )}
-              </button>
-            )
+          {target.shuffleMode && (
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[3px] bg-black/60 border border-white/15 text-[11px] font-semibold text-[#E5E5E5]">
+                <Shuffle className="w-3.5 h-3.5 text-[#E50914]" />
+                <span>Elegido para ti</span>
+              </span>
+              {onShuffleNext && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    flushSaveProgress();
+                    onShuffleNext();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[4px] bg-white/15 hover:bg-white/25 border border-white/25 text-[12px] font-bold text-white cursor-pointer transition-colors"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                  <span>Reproducir otro</span>
+                </button>
+              )}
+            </div>
           )}
+        </div>
+
+        {/* Discreet Top-Right Local File Badge, Buffer Download & Flag/Local Menu (Source selection lives ONLY in Audio y Subtítulos) */}
+        <div className="relative flex items-center gap-2.5">
+          {localFileInfo && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[4px] bg-black/50 border border-white/15 text-[11px] font-semibold text-[#D4D4D4] max-w-[200px] truncate">
+              <FolderOpen className="w-3.5 h-3.5 text-[#E50914] shrink-0" />
+              <span className="truncate">{localFileInfo.name}</span>
+            </span>
+          )}
+          {resolvedImdbId && <span className="sr-only">{resolvedImdbId}</span>}
 
           {currentStream?.url && !localFileInfo && (
             <ControlTooltip
@@ -2567,8 +2819,35 @@ export function VideoPlayerModal({
                 onToggleFreeFilter={() => setOnlyFreeFilter((prev) => !prev)}
                 onSelectStream={handleSelectManualSource}
                 subtitleChoice={subtitleChoice}
-                onSelectSubtitle={setSubtitleChoice}
+                onSelectSubtitle={(choice) => {
+                  setExternalSubActive(false);
+                  setSubtitleChoice(choice);
+                }}
                 hasTextTracks={hasTextTracks}
+                externalSubActive={externalSubActive}
+                externalSubLabel={externalSubLabel}
+                onDisableAllSubtitles={() => {
+                  setExternalSubActive(false);
+                  setSubtitleChoice('off');
+                }}
+                onActivateExternalSub={() => {
+                  if (subtitleCues.length > 0) {
+                    setSubtitleChoice('off');
+                    setExternalSubActive(true);
+                  }
+                }}
+                subtitleSize={subtitleSize}
+                onChangeSubtitleSize={setSubtitleSize}
+                wyzieApiKey={wyzieApiKey}
+                onChangeWyzieApiKey={handleChangeWyzieApiKey}
+                wyzieTracks={wyzieTracks}
+                wyzieSearching={wyzieSearching}
+                wyzieError={wyzieError}
+                wyzieLoadingTrackId={wyzieLoadingTrackId}
+                activeWyzieTrackId={activeWyzieTrackId}
+                onSearchWyzie={handleSearchWyzie}
+                onSelectWyzieTrack={handleSelectWyzieTrack}
+                onUploadSubtitleFile={handleUploadSubtitleFile}
               />
             )}
 

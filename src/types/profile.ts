@@ -7,6 +7,7 @@ export interface Profile {
   avatarBg?: string;
   language: ProfileLanguage;
   isKids: boolean;
+  pin?: string;
   favoriteGenres: number[];
   autoplayNext: boolean;
   autoplayPreviews: boolean;

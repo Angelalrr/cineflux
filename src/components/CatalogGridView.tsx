@@ -24,6 +24,7 @@ interface CatalogGridViewProps {
   onToggleMyList: (item: MediaItem) => void;
   onPlay: (item: MediaItem) => void;
   onMoreInfo: (item: MediaItem) => void;
+  onOpenEpisodes?: (item: MediaItem) => void;
   onBackHome?: () => void;
 }
 
@@ -46,6 +47,7 @@ export function CatalogGridView({
   onToggleMyList,
   onPlay,
   onMoreInfo,
+  onOpenEpisodes,
   onBackHome,
 }: CatalogGridViewProps) {
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -220,6 +222,7 @@ export function CatalogGridView({
                     onToggleMyList={onToggleMyList}
                     onPlay={onPlay}
                     onMoreInfo={onMoreInfo}
+                    onOpenEpisodes={onOpenEpisodes}
                   />
                 </motion.div>
               );

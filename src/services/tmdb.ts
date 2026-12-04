@@ -1,15 +1,20 @@
 import { AVAILABLE_FAVORITE_GENRES } from '../types/profile';
 import type {
+  CollectionDetails,
+  CrewMember,
   ExternalIdsResponse,
   Genre,
   MediaDetails,
   MediaItem,
   MediaType,
+  PersonDetails,
   SeasonDetailsResponse,
+  TmdbImageLogo,
   VideoResult,
 } from '../types/tmdb';
 import { filterValidMedia, pickBestTrailer } from '../utils/mediaHelpers';
 import { filterKidsMedia } from '../utils/profileHelpers';
+import { selectBestTmdbLogo } from '../utils/subtitleParser';
 import {
   filterLocalItemsByQuery,
   matchGenresFromQuery,
@@ -59,6 +64,9 @@ const inFlightRequests = new Map<string, Promise<unknown>>();
 const detailsCache = new Map<string, MediaDetails>();
 const trailerCache = new Map<string, VideoResult | null>();
 const altBackdropCache = new Map<string, string | null>();
+const logoPathCache = new Map<string, string | null>();
+const collectionCache = new Map<number, CollectionDetails>();
+const personCache = new Map<number, PersonDetails>();
 const keywordIdsCache = new Map<string, number[]>();
 const imdbIdCache = new Map<string, string | null>();
 const seasonCache = new Map<string, SeasonDetailsResponse>();
@@ -219,6 +227,14 @@ export async function fetchUpcomingMovies(): Promise<MediaItem[]> {
   const data = await tmdbFetch<PaginatedResponse<MediaItem>>('/movie/upcoming');
   return filterValidMedia(
     data.results.map((item) => ({ ...item, media_type: 'movie' as const })),
+    true
+  );
+}
+
+export async function fetchUpcomingTvOnTheAir(): Promise<MediaItem[]> {
+  const data = await tmdbFetch<PaginatedResponse<MediaItem>>('/tv/on_the_air');
+  return filterValidMedia(
+    data.results.map((item) => ({ ...item, media_type: 'tv' as const })),
     true
   );
 }
@@ -530,9 +546,10 @@ export async function fetchMediaDetails(
 
   const [details, credits, videosEs] = await Promise.all([
     tmdbFetch<MediaDetails>(`/${mediaType}/${id}`),
-    tmdbFetch<{ cast: MediaDetails['credits'] extends { cast: infer C } ? C : never }>(
-      `/${mediaType}/${id}/credits`
-    ).catch(() => ({ cast: [] })),
+    tmdbFetch<{
+      cast: MediaDetails['credits'] extends { cast: infer C } ? C : never;
+      crew?: CrewMember[];
+    }>(`/${mediaType}/${id}/credits`).catch(() => ({ cast: [], crew: [] })),
     tmdbFetch<{ results: VideoResult[] }>(`/${mediaType}/${id}/videos`).catch(() => ({
       results: [],
     })),
@@ -551,7 +568,10 @@ export async function fetchMediaDetails(
   const enriched: MediaDetails = {
     ...details,
     media_type: mediaType,
-    credits: { cast: credits.cast ?? [] },
+    credits: {
+      cast: credits.cast ?? [],
+      crew: credits.crew ?? [],
+    },
     videos: { results: videos },
   };
   detailsCache.set(cacheKey, enriched);
@@ -589,6 +609,11 @@ export async function fetchTrailerVideo(
   return best;
 }
 
+interface MediaImagesApiResponse {
+  backdrops?: Array<{ file_path: string; width: number }>;
+  logos?: TmdbImageLogo[];
+}
+
 export async function fetchAlternateBackdrop(
   id: number,
   mediaType: MediaType,
@@ -600,9 +625,14 @@ export async function fetchAlternateBackdrop(
   }
 
   try {
-    const data = await tmdbFetch<{
-      backdrops?: Array<{ file_path: string; width: number }>;
-    }>(`/${mediaType}/${id}/images`, { include_image_language: 'null,es,en' });
+    const data = await tmdbFetch<MediaImagesApiResponse>(
+      `/${mediaType}/${id}/images`,
+      { include_image_language: 'es,en,null' },
+      ''
+    );
+    const bestLogo = selectBestTmdbLogo(data.logos);
+    logoPathCache.set(cacheKey, bestLogo?.file_path ?? null);
+
     const alt = data.backdrops?.find(
       (b) => b.file_path && b.file_path !== currentBackdrop
     );
@@ -613,6 +643,74 @@ export async function fetchAlternateBackdrop(
     altBackdropCache.set(cacheKey, null);
     return null;
   }
+}
+
+export function getCachedMediaLogoPath(
+  id: number,
+  mediaType: MediaType
+): string | null | undefined {
+  return logoPathCache.get(`${mediaType}-${id}`);
+}
+
+export async function fetchMediaLogoPath(
+  id: number,
+  mediaType: MediaType
+): Promise<string | null> {
+  const cacheKey = `${mediaType}-${id}`;
+  if (logoPathCache.has(cacheKey)) {
+    return logoPathCache.get(cacheKey) ?? null;
+  }
+
+  try {
+    const data = await tmdbFetch<MediaImagesApiResponse>(
+      `/${mediaType}/${id}/images`,
+      { include_image_language: 'es,en,null' },
+      ''
+    );
+    const bestLogo = selectBestTmdbLogo(data.logos);
+    const logoPath = bestLogo?.file_path ?? null;
+    logoPathCache.set(cacheKey, logoPath);
+    return logoPath;
+  } catch {
+    logoPathCache.set(cacheKey, null);
+    return null;
+  }
+}
+
+export async function fetchCollectionDetails(
+  collectionId: number
+): Promise<CollectionDetails> {
+  const cached = collectionCache.get(collectionId);
+  if (cached) return cached;
+
+  const data = await tmdbFetch<CollectionDetails>(`/collection/${collectionId}`);
+  const sortedParts = [...(data.parts ?? [])]
+    .map((part) => ({ ...part, media_type: 'movie' as const }))
+    .sort((a, b) => {
+      const da = a.release_date || '9999-12-31';
+      const db = b.release_date || '9999-12-31';
+      return da.localeCompare(db);
+    });
+
+  const normalized: CollectionDetails = {
+    ...data,
+    parts: sortedParts,
+  };
+  collectionCache.set(collectionId, normalized);
+  return normalized;
+}
+
+export async function fetchPersonWithCredits(
+  personId: number
+): Promise<PersonDetails> {
+  const cached = personCache.get(personId);
+  if (cached) return cached;
+
+  const data = await tmdbFetch<PersonDetails>(`/person/${personId}`, {
+    append_to_response: 'combined_credits',
+  });
+  personCache.set(personId, data);
+  return data;
 }
 
 export function getCachedImdbId(
@@ -686,6 +784,7 @@ export function prefetchMediaBundle(
     fetchMediaDetails(id, mediaType),
     fetchTrailerVideo(id, mediaType),
     fetchAlternateBackdrop(id, mediaType, currentBackdrop),
+    fetchMediaLogoPath(id, mediaType),
     fetchImdbId(id, mediaType),
   ]);
 }

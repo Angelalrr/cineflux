@@ -26,7 +26,7 @@ function makeStream(id: string): ParsedStream {
     resolution: '1080p',
     resolutionRank: 3,
     languageGroup: 'latino',
-    languageFlag: '🇲🇽',
+    languageFlag: 'LAT',
     languageLabel: 'Audio Latino',
     isFree: true,
     freeLabel: 'FREE',

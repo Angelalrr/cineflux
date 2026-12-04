@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Images, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Images, Lock, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import {
   ANIMALS_3D_AVATARS,
   AVAILABLE_FAVORITE_GENRES,
@@ -10,11 +10,13 @@ import {
   type ProfileLanguage,
 } from '../types/profile';
 import {
+  isValidProfilePin,
   resolveAvatarBgColor,
   toggleFavoriteGenre,
 } from '../utils/profileHelpers';
 import { AvatarGalleryScreen } from './AvatarGalleryScreen';
 import { CinefluxLogo } from './NetflixBrand';
+import { ProfilePinModal } from './ProfilePinModal';
 
 interface WhoIsWatchingProps {
   profiles: Profile[];
@@ -122,12 +124,26 @@ export function WhoIsWatching({
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [slideDir, setSlideDir] = useState<1 | -1>(1);
+  const [pinEnabled, setPinEnabled] = useState(() =>
+    isValidProfilePin(
+      initialEditProfileId
+        ? profiles.find((p) => p.id === initialEditProfileId)?.pin
+        : undefined
+    )
+  );
+  const [pinDigits, setPinDigits] = useState<string[]>(['', '', '', '']);
+  const [pinFormError, setPinFormError] = useState<string | null>(null);
+  const [pendingPinProfile, setPendingPinProfile] = useState<Profile | null>(null);
 
   const openEditorForExisting = (profile: Profile) => {
     setEditingProfile({
       ...profile,
       favoriteGenres: [...(profile.favoriteGenres ?? [28, 878, 53])],
     });
+    const hasPin = isValidProfilePin(profile.pin);
+    setPinEnabled(hasPin);
+    setPinDigits(hasPin && profile.pin ? profile.pin.split('') : ['', '', '', '']);
+    setPinFormError(null);
     setIsCreatingNew(false);
     setSlideDir(1);
     setGalleryOpen(false);
@@ -146,10 +162,14 @@ export function WhoIsWatching({
       avatarBg: unusedAvatar.bgColor,
       language: 'Español',
       isKids: false,
+      pin: undefined,
       favoriteGenres: [28, 35, 12],
       autoplayNext: true,
       autoplayPreviews: true,
     });
+    setPinEnabled(false);
+    setPinDigits(['', '', '', '']);
+    setPinFormError(null);
     setIsCreatingNew(true);
     setSlideDir(1);
     setGalleryOpen(false);
@@ -194,9 +214,17 @@ export function WhoIsWatching({
   const handleSaveEditor = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingProfile) return;
+
+    const joinedPin = pinDigits.join('');
+    if (pinEnabled && !isValidProfilePin(joinedPin)) {
+      setPinFormError('Ingresa los 4 dígitos numéricos para activar el PIN.');
+      return;
+    }
+
     onSaveProfile({
       ...editingProfile,
       name: editingProfile.name.trim() || 'Nuevo perfil',
+      pin: pinEnabled ? joinedPin : undefined,
       favoriteGenres:
         editingProfile.favoriteGenres.length > 0
           ? editingProfile.favoriteGenres
@@ -207,6 +235,7 @@ export function WhoIsWatching({
     setEditingProfile(null);
     setIsCreatingNew(false);
     setGalleryOpen(false);
+    setPinFormError(null);
   };
 
   const handleDeleteCurrent = () => {
@@ -478,6 +507,83 @@ export function WhoIsWatching({
                         </span>
                       </label>
                     </div>
+
+                    {/* 4-Digit PIN Lock (Parental Control) */}
+                    <div className="pt-3 border-t border-white/10 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <label className="inline-flex items-center gap-2.5 cursor-pointer text-[13px] text-[#E5E5E5] select-none">
+                          <input
+                            type="checkbox"
+                            checked={pinEnabled}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setPinEnabled(checked);
+                              setPinFormError(null);
+                              if (!checked) {
+                                setPinDigits(['', '', '', '']);
+                              }
+                            }}
+                            className="w-4 h-4 accent-[#E50914] cursor-pointer"
+                          />
+                          <ShieldCheck className="w-4 h-4 text-[#B3B3B3]" />
+                          <span className="font-medium text-white">
+                            Bloqueo de perfil (PIN)
+                          </span>
+                        </label>
+                      </div>
+
+                      {pinEnabled && (
+                        <div className="pl-6 space-y-2">
+                          <p className="text-[12px] text-[#A3A3A3]">
+                            Define un PIN de 4 dígitos para proteger este perfil:
+                          </p>
+                          <div className="flex items-center gap-2.5">
+                            {pinDigits.map((digit, idx) => (
+                              <input
+                                key={idx}
+                                type="password"
+                                inputMode="numeric"
+                                pattern="[0-9]*"
+                                maxLength={1}
+                                aria-label={`Dígito ${idx + 1} del PIN de bloqueo`}
+                                value={digit}
+                                onChange={(e) => {
+                                  const clean = e.target.value
+                                    .replace(/\D/g, '')
+                                    .slice(-1);
+                                  const next = [...pinDigits];
+                                  next[idx] = clean;
+                                  setPinDigits(next);
+                                  setPinFormError(null);
+                                  if (clean && idx < 3) {
+                                    const nextInput = e.currentTarget
+                                      .nextElementSibling as HTMLInputElement | null;
+                                    nextInput?.focus();
+                                  }
+                                }}
+                                onKeyDown={(e) => {
+                                  if (
+                                    e.key === 'Backspace' &&
+                                    !pinDigits[idx] &&
+                                    idx > 0
+                                  ) {
+                                    const prevInput = e.currentTarget
+                                      .previousElementSibling as HTMLInputElement | null;
+                                    prevInput?.focus();
+                                  }
+                                }}
+                                className="w-11 h-11 text-center text-lg font-bold bg-[#242424] border border-white/30 focus:border-white rounded-[4px] text-white focus:outline-none"
+                              />
+                            ))}
+                          </div>
+                          {pinFormError && (
+                            <p className="text-[12px] font-medium text-[#E50914]">
+                              {pinFormError}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -551,11 +657,15 @@ export function WhoIsWatching({
                       delay: idx * 0.03,
                       ease: [0.22, 1, 0.36, 1],
                     }}
-                    onClick={() =>
-                      manageMode
-                        ? openEditorForExisting(profile)
-                        : onSelectProfile(profile.id)
-                    }
+                    onClick={() => {
+                      if (manageMode) {
+                        openEditorForExisting(profile);
+                      } else if (isValidProfilePin(profile.pin)) {
+                        setPendingPinProfile(profile);
+                      } else {
+                        onSelectProfile(profile.id);
+                      }
+                    }}
                     className="group flex flex-col items-center gap-2.5 cursor-pointer focus:outline-none"
                   >
                     <div className="relative w-[130px] h-[130px] md:w-[156px] md:h-[156px] rounded-[4px] overflow-hidden border-[3px] border-transparent group-hover:border-white group-focus-visible:border-white transition-transform duration-200 group-hover:scale-[1.06] bg-[#222222] shadow-lg will-change-transform">
@@ -598,9 +708,17 @@ export function WhoIsWatching({
                       </AnimatePresence>
                     </div>
 
-                    <span className="text-[15px] md:text-[18px] text-[#808080] group-hover:text-white group-focus-visible:text-white transition-colors duration-150 max-w-[150px] truncate">
-                      {profile.name}
-                    </span>
+                    <div className="flex flex-col items-center gap-1">
+                      <span className="text-[15px] md:text-[18px] text-[#808080] group-hover:text-white group-focus-visible:text-white transition-colors duration-150 max-w-[150px] truncate">
+                        {profile.name}
+                      </span>
+                      {isValidProfilePin(profile.pin) && !manageMode && (
+                        <Lock
+                          aria-label="Perfil protegido con PIN"
+                          className="w-4 h-4 text-[#808080] group-hover:text-white/80 transition-colors"
+                        />
+                      )}
+                    </div>
                   </motion.button>
                 ))}
 
@@ -657,6 +775,20 @@ export function WhoIsWatching({
           )}
         </AnimatePresence>
       </main>
+
+      <AnimatePresence>
+        {pendingPinProfile && (
+          <ProfilePinModal
+            profile={pendingPinProfile}
+            onSuccess={() => {
+              const targetId = pendingPinProfile.id;
+              setPendingPinProfile(null);
+              onSelectProfile(targetId);
+            }}
+            onCancel={() => setPendingPinProfile(null)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

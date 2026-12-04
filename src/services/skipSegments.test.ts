@@ -6,20 +6,33 @@ import {
   normalizeIntroDbResponse,
   normalizeTheIntroDbResponse,
   shouldShowNextEpisodeCard,
-} from './skipSegments.ts';
+} from './skipSegments';
 
-test('normalizeTheIntroDbResponse handles null start_ms as 0 and null end_ms on credits', () => {
+test('normalizeTheIntroDbResponse treats null start_ms as 0 ONLY for intro/recap and rejects null/0/early credits', () => {
   const result = normalizeTheIntroDbResponse({
     intro: [{ start_ms: null, end_ms: 40000 }],
-    credits: [{ start_ms: 7726802, end_ms: null }],
+    recap: [{ start_ms: null, end_ms: 20000 }],
+    credits: [{ start_ms: null, end_ms: 2600000 }],
   });
 
   assert.deepEqual(result.intro, { start: 0, end: 40 });
-  assert.deepEqual(result.credits, { start: 7726.802, end: null });
-  assert.equal(result.source, 'theintrodb');
+  assert.deepEqual(result.recap, { start: 0, end: 20 });
+  assert.equal(result.credits, undefined);
+
+  const zeroOrEarly = normalizeTheIntroDbResponse({
+    credits: [{ start_ms: 0, end_ms: 2600000 }, { start_ms: 90000, end_ms: 120000 }],
+  });
+  assert.equal(zeroOrEarly.credits, undefined);
+
+  const validCredits = normalizeTheIntroDbResponse({
+    intro: [{ start_ms: null, end_ms: 40000 }],
+    credits: [{ start_ms: 7726802, end_ms: null }],
+  });
+  assert.deepEqual(validCredits.credits, { start: 7726.802, end: null });
+  assert.equal(validCredits.source, 'theintrodb');
 });
 
-test('normalizeIntroDbResponse maps outro to credits and post_credits to postCredits', () => {
+test('normalizeIntroDbResponse maps valid outro/post_credits and ignores null/0/early outro', () => {
   const result = normalizeIntroDbResponse({
     intro: { start_sec: 464.2, end_sec: 562.1 },
     recap: null,
@@ -32,6 +45,15 @@ test('normalizeIntroDbResponse maps outro to credits and post_credits to postCre
   assert.deepEqual(result.postCredits, { start: 3705, end: 3740 });
   assert.equal(result.recap, undefined);
   assert.equal(result.source, 'introdb');
+
+  const invalidOutro = normalizeIntroDbResponse({
+    intro: { start_sec: null, end_sec: 45 },
+    outro: { start_sec: null, end_sec: 2600 },
+    post_credits: { start_sec: 0, end_sec: 2600 },
+  });
+  assert.deepEqual(invalidOutro.intro, { start: 0, end: 45 });
+  assert.equal(invalidOutro.credits, undefined);
+  assert.equal(invalidOutro.postCredits, undefined);
 });
 
 test('mergeSkipSegments fills missing fields from fallback IntroDB', () => {
@@ -72,24 +94,54 @@ test('getActiveSkipPrompt displays intro/recap only inside [start, end - 1] and 
   });
   assert.equal(getActiveSkipPrompt(segments, 84.5, 'series'), null);
 
-  // Movie credits jumps to postCredits if present
   assert.deepEqual(getActiveSkipPrompt(segments, 5420, 'movie'), {
     kind: 'postCredits',
     label: 'Saltar créditos',
     targetTime: 5710,
   });
-  // Series credits does not return skip prompt (handled by Next Episode card)
   assert.equal(getActiveSkipPrompt(segments, 5420, 'series'), null);
 });
 
-test('shouldShowNextEpisodeCard uses credits.start when present and falls back to final 35s only when credits absent', () => {
-  const withCredits = { credits: { start: 2500, end: null } };
-  assert.equal(shouldShowNextEpisodeCard(withCredits, 2490, 2600, 'series'), false);
-  assert.equal(shouldShowNextEpisodeCard(withCredits, 2505, 2600, 'series'), true);
-  assert.equal(shouldShowNextEpisodeCard(withCredits, 2505, 2600, 'movie'), false);
+test('shouldShowNextEpisodeCard strictly prevents triggering at start, loading, invalid credits, or swaps', () => {
+  const withValidCredits = { credits: { start: 2500, end: null } };
+  // Loading / zero duration / start of episode must NEVER trigger
+  assert.equal(shouldShowNextEpisodeCard(withValidCredits, 0, 0, 'series'), false);
+  assert.equal(shouldShowNextEpisodeCard(withValidCredits, 10, Number.NaN, 'series'), false);
+  assert.equal(shouldShowNextEpisodeCard(withValidCredits, 30, 80, 'series'), false);
+  assert.equal(shouldShowNextEpisodeCard(withValidCredits, 45, 2600, 'series'), false);
+  assert.equal(shouldShowNextEpisodeCard(withValidCredits, 2505, 2600, 'series', { isSwappingSource: true }), false);
 
+  // Valid credits (> 120 and >= 55% of duration) triggers when reached
+  assert.equal(shouldShowNextEpisodeCard(withValidCredits, 2490, 2600, 'series'), false);
+  assert.equal(shouldShowNextEpisodeCard(withValidCredits, 2505, 2600, 'series'), true);
+  assert.equal(shouldShowNextEpisodeCard(withValidCredits, 2505, 2600, 'movie'), false);
+
+  // Bogus credits (0, <= 120, or < 55% of duration) are ignored and fall back to last 35s
+  const withBogusZeroCredits = { credits: { start: 0, end: 2600 } };
+  assert.equal(shouldShowNextEpisodeCard(withBogusZeroCredits, 70, 2600, 'series'), false);
+  assert.equal(shouldShowNextEpisodeCard(withBogusZeroCredits, 2570, 2600, 'series'), true);
+
+  const withEarlyCredits = { credits: { start: 400, end: 500 } };
+  assert.equal(shouldShowNextEpisodeCard(withEarlyCredits, 450, 2600, 'series'), false);
+  assert.equal(shouldShowNextEpisodeCard(withEarlyCredits, 2566, 2600, 'series'), true);
+
+  // Without credits: requires duration > 90, currentTime > 60, and remaining <= 35s
   const withoutCredits = { intro: { start: 10, end: 60 } };
+  assert.equal(shouldShowNextEpisodeCard(withoutCredits, 65, 90, 'series'), false);
+  assert.equal(shouldShowNextEpisodeCard(withoutCredits, 55, 85, 'series'), false);
   assert.equal(shouldShowNextEpisodeCard(withoutCredits, 2500, 2600, 'series'), false);
   assert.equal(shouldShowNextEpisodeCard(withoutCredits, 2566, 2600, 'series'), true);
-  assert.equal(shouldShowNextEpisodeCard(withoutCredits, 30, 50, 'series'), false);
+
+  // onEnded fallback displays card unless swapping source
+  assert.equal(
+    shouldShowNextEpisodeCard(withoutCredits, 2600, 2600, 'series', { endedForNext: true }),
+    true
+  );
+  assert.equal(
+    shouldShowNextEpisodeCard(withoutCredits, 2600, 2600, 'series', {
+      endedForNext: true,
+      isSwappingSource: true,
+    }),
+    false
+  );
 });

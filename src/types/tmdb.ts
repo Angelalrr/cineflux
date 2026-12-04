@@ -47,6 +47,53 @@ export interface CastMember {
   order: number;
 }
 
+export interface CrewMember {
+  id: number;
+  name: string;
+  job: string;
+  department?: string;
+  profile_path: string | null;
+}
+
+export interface TmdbImageLogo {
+  file_path: string;
+  iso_639_1: string | null;
+  width?: number;
+  height?: number;
+  vote_average?: number;
+}
+
+export interface CollectionSummary {
+  id: number;
+  name: string;
+  poster_path: string | null;
+  backdrop_path: string | null;
+}
+
+export interface CollectionDetails {
+  id: number;
+  name: string;
+  overview: string;
+  poster_path: string | null;
+  backdrop_path: string | null;
+  parts: MediaItem[];
+}
+
+export interface PersonDetails {
+  id: number;
+  name: string;
+  biography: string;
+  birthday: string | null;
+  deathday?: string | null;
+  place_of_birth: string | null;
+  known_for_department: string;
+  profile_path: string | null;
+  combined_credits?: {
+    cast: MediaItem[];
+    crew: Array<MediaItem & { job?: string; department?: string }>;
+  };
+}
+
 export interface SeasonSummary {
   id: number;
   season_number: number;
@@ -87,6 +134,7 @@ export interface MediaDetails extends MediaItem {
   number_of_seasons?: number;
   number_of_episodes?: number;
   seasons?: SeasonSummary[];
+  belongs_to_collection?: CollectionSummary | null;
   external_ids?: ExternalIdsResponse;
   tagline?: string;
   status?: string;
@@ -94,6 +142,7 @@ export interface MediaDetails extends MediaItem {
   production_countries?: Array<{ iso_3166_1: string; name: string }>;
   credits?: {
     cast: CastMember[];
+    crew?: CrewMember[];
   };
   videos?: {
     results: VideoResult[];
@@ -106,6 +155,8 @@ export interface PlaybackTarget {
   season?: number;
   episode?: number;
   subtitle?: string;
+  logoUrl?: string | null;
+  shuffleMode?: boolean;
 }
 
 export type NavSection =

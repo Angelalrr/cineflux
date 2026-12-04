@@ -71,13 +71,25 @@ const segmentsCache = new Map<string, SkipSegments>();
 const inFlightSegments = new Map<string, Promise<SkipSegments>>();
 
 function msToSecondsRange(
-  entry?: TheIntroDbEntry | null
+  entry?: TheIntroDbEntry | null,
+  options?: { allowNullStartAsZero?: boolean; minStartSec?: number }
 ): SkipSegmentRange | undefined {
   if (!entry) return undefined;
-  const start =
-    typeof entry.start_ms === 'number' && Number.isFinite(entry.start_ms)
-      ? Math.max(0, entry.start_ms / 1000)
-      : 0;
+  const allowNullZero = options?.allowNullStartAsZero ?? false;
+  const minStartSec = options?.minStartSec ?? 0;
+
+  let start: number;
+  if (typeof entry.start_ms === 'number' && Number.isFinite(entry.start_ms)) {
+    start = entry.start_ms / 1000;
+  } else if (allowNullZero && entry.start_ms == null) {
+    start = 0;
+  } else {
+    return undefined;
+  }
+
+  if (start < 0 || start < minStartSec) return undefined;
+  if (!allowNullZero && start === 0) return undefined;
+
   const end =
     typeof entry.end_ms === 'number' && Number.isFinite(entry.end_ms)
       ? Math.max(start, entry.end_ms / 1000)
@@ -88,29 +100,41 @@ function msToSecondsRange(
 }
 
 function pickBestTheIntroDbEntry(
-  list?: TheIntroDbEntry[]
+  list?: TheIntroDbEntry[],
+  options?: { allowNullStartAsZero?: boolean; minStartSec?: number }
 ): SkipSegmentRange | undefined {
   if (!Array.isArray(list) || list.length === 0) return undefined;
   const sorted = [...list].sort(
     (a, b) => (b.confidence ?? 1) - (a.confidence ?? 1)
   );
   for (const item of sorted) {
-    const parsed = msToSecondsRange(item);
+    const parsed = msToSecondsRange(item, options);
     if (parsed) return parsed;
   }
   return undefined;
 }
 
 function introDbEntryToRange(
-  entry?: IntroDbSegmentEntry | null
+  entry?: IntroDbSegmentEntry | null,
+  options?: { allowNullStartAsZero?: boolean; minStartSec?: number }
 ): SkipSegmentRange | undefined {
   if (!entry) return undefined;
-  const start =
-    typeof entry.start_sec === 'number' && Number.isFinite(entry.start_sec)
-      ? Math.max(0, entry.start_sec)
-      : typeof entry.start_ms === 'number' && Number.isFinite(entry.start_ms)
-        ? Math.max(0, entry.start_ms / 1000)
-        : 0;
+  const allowNullZero = options?.allowNullStartAsZero ?? false;
+  const minStartSec = options?.minStartSec ?? 0;
+
+  let start: number;
+  if (typeof entry.start_sec === 'number' && Number.isFinite(entry.start_sec)) {
+    start = entry.start_sec;
+  } else if (typeof entry.start_ms === 'number' && Number.isFinite(entry.start_ms)) {
+    start = entry.start_ms / 1000;
+  } else if (allowNullZero && entry.start_sec == null && entry.start_ms == null) {
+    start = 0;
+  } else {
+    return undefined;
+  }
+
+  if (start < 0 || start < minStartSec) return undefined;
+  if (!allowNullZero && start === 0) return undefined;
 
   const end =
     typeof entry.end_sec === 'number' && Number.isFinite(entry.end_sec)
@@ -127,10 +151,16 @@ export function normalizeTheIntroDbResponse(
   data: TheIntroDbResponse | null | undefined
 ): SkipSegments {
   if (!data || typeof data !== 'object') return {};
-  const intro = pickBestTheIntroDbEntry(data.intro);
-  const recap = pickBestTheIntroDbEntry(data.recap);
-  const credits = pickBestTheIntroDbEntry(data.credits);
-  const preview = pickBestTheIntroDbEntry(data.preview);
+  const intro = pickBestTheIntroDbEntry(data.intro, { allowNullStartAsZero: true });
+  const recap = pickBestTheIntroDbEntry(data.recap, { allowNullStartAsZero: true });
+  const credits = pickBestTheIntroDbEntry(data.credits, {
+    allowNullStartAsZero: false,
+    minStartSec: 120.001,
+  });
+  const preview = pickBestTheIntroDbEntry(data.preview, {
+    allowNullStartAsZero: false,
+    minStartSec: 120.001,
+  });
 
   const out: SkipSegments = {};
   if (intro) out.intro = intro;
@@ -147,10 +177,16 @@ export function normalizeIntroDbResponse(
   data: IntroDbResponse | null | undefined
 ): SkipSegments {
   if (!data || typeof data !== 'object') return {};
-  const intro = introDbEntryToRange(data.intro);
-  const recap = introDbEntryToRange(data.recap);
-  const credits = introDbEntryToRange(data.outro);
-  const postCredits = introDbEntryToRange(data.post_credits);
+  const intro = introDbEntryToRange(data.intro, { allowNullStartAsZero: true });
+  const recap = introDbEntryToRange(data.recap, { allowNullStartAsZero: true });
+  const credits = introDbEntryToRange(data.outro, {
+    allowNullStartAsZero: false,
+    minStartSec: 120.001,
+  });
+  const postCredits = introDbEntryToRange(data.post_credits, {
+    allowNullStartAsZero: false,
+    minStartSec: 120.001,
+  });
 
   const out: SkipSegments = {};
   if (intro) out.intro = intro;
@@ -259,26 +295,37 @@ export function shouldShowNextEpisodeCard(
   segments: SkipSegments,
   currentTime: number,
   duration: number,
-  mediaType: 'movie' | 'series'
+  mediaType: 'movie' | 'series',
+  options?: {
+    isSwappingSource?: boolean;
+    endedForNext?: boolean;
+  }
 ): boolean {
   if (mediaType !== 'series') return false;
-  if (!Number.isFinite(currentTime) || currentTime < 0) return false;
+  if (options?.isSwappingSource) return false;
+  if (options?.endedForNext) return true;
 
-  if (segments.credits && currentTime >= segments.credits.start) {
-    return true;
-  }
-
-  if (
-    !segments.credits &&
+  const isValidPlayback =
     Number.isFinite(duration) &&
-    duration > 60 &&
-    duration - currentTime <= 35 &&
-    duration - currentTime >= 0
-  ) {
-    return true;
+    duration > 90 &&
+    Number.isFinite(currentTime) &&
+    currentTime > 60 &&
+    !options?.isSwappingSource;
+
+  if (!isValidPlayback) return false;
+
+  const creditsStart = segments.credits?.start;
+  const hasValidCredits =
+    typeof creditsStart === 'number' &&
+    Number.isFinite(creditsStart) &&
+    creditsStart > 120 &&
+    creditsStart >= duration * 0.55;
+
+  if (hasValidCredits && creditsStart !== undefined) {
+    return currentTime >= creditsStart;
   }
 
-  return false;
+  return duration - currentTime <= 35 && duration - currentTime >= 0;
 }
 
 async function fetchTheIntroDb(

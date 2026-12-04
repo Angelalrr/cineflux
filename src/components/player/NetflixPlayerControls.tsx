@@ -1,6 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, Flag, FolderOpen, Play } from 'lucide-react';
+import {
+  Check,
+  Flag,
+  FolderOpen,
+  KeyRound,
+  Loader2,
+  Play,
+  Search,
+  Upload,
+} from 'lucide-react';
 import type {
   EpisodeItem,
   MediaDetails,
@@ -14,10 +23,12 @@ import {
   getImageUrl,
 } from '../../services/tmdb';
 import type { ParsedStream } from '../../services/streamApi';
+import type { WyzieSubtitleTrack } from '../../services/subtitlesApi';
 import {
   PLAYBACK_SPEEDS,
   type SubtitleChoice,
 } from '../../utils/playerEngineHelpers';
+import type { SubtitleSize } from '../../utils/subtitleParser';
 import {
   getEpisodeKey,
   type WatchProgressItem,
@@ -248,6 +259,22 @@ interface AudioSubtitlesPopoverProps {
   subtitleChoice: SubtitleChoice;
   onSelectSubtitle: (choice: SubtitleChoice) => void;
   hasTextTracks: boolean;
+  externalSubActive: boolean;
+  externalSubLabel: string | null;
+  onDisableAllSubtitles: () => void;
+  onActivateExternalSub: () => void;
+  subtitleSize: SubtitleSize;
+  onChangeSubtitleSize: (size: SubtitleSize) => void;
+  wyzieApiKey: string;
+  onChangeWyzieApiKey: (key: string) => void;
+  wyzieTracks: WyzieSubtitleTrack[];
+  wyzieSearching: boolean;
+  wyzieError: string | null;
+  wyzieLoadingTrackId: string | null;
+  activeWyzieTrackId: string | null;
+  onSearchWyzie: (keyOverride?: string) => void;
+  onSelectWyzieTrack: (track: WyzieSubtitleTrack) => void;
+  onUploadSubtitleFile: (file: File) => void;
 }
 
 export function NetflixAudioSubtitlesPopover({
@@ -259,15 +286,40 @@ export function NetflixAudioSubtitlesPopover({
   subtitleChoice,
   onSelectSubtitle,
   hasTextTracks,
+  externalSubActive,
+  externalSubLabel,
+  onDisableAllSubtitles,
+  onActivateExternalSub,
+  subtitleSize,
+  onChangeSubtitleSize,
+  wyzieApiKey,
+  onChangeWyzieApiKey,
+  wyzieTracks,
+  wyzieSearching,
+  wyzieError,
+  wyzieLoadingTrackId,
+  activeWyzieTrackId,
+  onSearchWyzie,
+  onSelectWyzieTrack,
+  onUploadSubtitleFile,
 }: AudioSubtitlesPopoverProps) {
+  const subtitleFileInputRef = useRef<HTMLInputElement>(null);
+
   const visibleStreams = onlyFreeFilter
     ? streams.filter((s) => s.isFree)
     : streams;
 
-  const subtitleOptions: Array<{ id: SubtitleChoice; label: string }> = [
-    { id: 'off', label: 'Desactivados' },
-    { id: 'es', label: 'Español' },
-    { id: 'en', label: 'Inglés' },
+  const embeddedSubtitleOptions: Array<{ id: SubtitleChoice; label: string }> = [
+    { id: 'es', label: 'Español (pista integrada)' },
+    { id: 'en', label: 'Inglés (pista integrada)' },
+  ];
+
+  const isOffSelected = !externalSubActive && subtitleChoice === 'off';
+
+  const sizeOptions: Array<{ id: SubtitleSize; label: string }> = [
+    { id: 'sm', label: 'Pequeño' },
+    { id: 'md', label: 'Mediano' },
+    { id: 'lg', label: 'Grande' },
   ];
 
   return (
@@ -279,11 +331,23 @@ export function NetflixAudioSubtitlesPopover({
       exit={{ opacity: 0, y: 10, scale: 0.97 }}
       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
       onClick={(e) => e.stopPropagation()}
-      className="absolute bottom-full right-0 mb-3 w-[min(92vw,540px)] bg-[#262626]/95 backdrop-blur-md border border-white/10 rounded-[4px] p-5 shadow-[0_20px_60px_rgba(0,0,0,0.95)] z-50"
+      className="absolute bottom-full right-0 mb-3 w-[min(94vw,620px)] bg-[#262626]/95 backdrop-blur-md border border-white/10 rounded-[4px] p-5 shadow-[0_20px_60px_rgba(0,0,0,0.95)] z-50"
     >
-      <div className="grid grid-cols-1 sm:grid-cols-5 gap-5">
-        {/* Left Column: Audio */}
-        <div className="sm:col-span-3 flex flex-col max-h-[300px]">
+      <input
+        ref={subtitleFileInputRef}
+        type="file"
+        accept=".srt,.vtt,text/vtt,application/x-subrip"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) onUploadSubtitleFile(file);
+        }}
+        className="hidden"
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-5">
+        {/* Left Column: Audio & Sources */}
+        <div className="sm:col-span-6 flex flex-col max-h-[360px]">
           <div className="flex items-center justify-between gap-2 mb-3">
             <h3 className="text-[18px] font-bold text-white leading-tight">
               Audio
@@ -297,7 +361,7 @@ export function NetflixAudioSubtitlesPopover({
                   : 'bg-white/5 border-white/20 text-[#B3B3B3] hover:text-white'
               }`}
             >
-              Solo [FREE]
+              Solo FREE
             </button>
           </div>
 
@@ -325,19 +389,21 @@ export function NetflixAudioSubtitlesPopover({
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap text-[13px] leading-snug">
-                        <span aria-hidden="true">{stream.languageFlag}</span>
+                        <span className="px-1.5 py-[1px] text-[10px] font-bold tracking-wider rounded-[2px] border border-white/30 bg-white/10 text-white shrink-0">
+                          {stream.languageFlag}
+                        </span>
                         <span className="truncate">{stream.languageLabel}</span>
                         <span className="px-1 py-[1px] text-[10px] font-bold bg-white/15 rounded-[2px] text-white">
                           {stream.resolution}
                         </span>
                         {stream.freeLabel && (
                           <span className="px-1 py-[1px] text-[9px] font-extrabold bg-[#46D369]/20 text-[#46D369] rounded-[2px]">
-                            [{stream.freeLabel}]
+                            {stream.freeLabel}
                           </span>
                         )}
                         {stream.isTrial && (
                           <span className="px-1 py-[1px] text-[9px] font-bold bg-amber-500/20 text-amber-300 rounded-[2px]">
-                            [TRIAL]
+                            TRIAL
                           </span>
                         )}
                       </div>
@@ -353,38 +419,198 @@ export function NetflixAudioSubtitlesPopover({
           </div>
         </div>
 
-        {/* Right Column: Subtítulos */}
-        <div className="sm:col-span-2 flex flex-col sm:border-l sm:border-white/10 sm:pl-5">
-          <h3 className="text-[18px] font-bold text-white leading-tight mb-3">
-            Subtítulos
-          </h3>
-          <div className="space-y-1">
-            {subtitleOptions.map((opt) => {
-              const isSelected = subtitleChoice === opt.id;
-              return (
+        {/* Right Column: Subtítulos (Desactivados, Pistas, Wyzie Subs & Archivo local) */}
+        <div className="sm:col-span-6 flex flex-col max-h-[360px] sm:border-l sm:border-white/10 sm:pl-5">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h3 className="text-[18px] font-bold text-white leading-tight">
+              Subtítulos
+            </h3>
+            <button
+              type="button"
+              onClick={() => subtitleFileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[3px] bg-white/10 hover:bg-white/20 border border-white/20 text-[11px] font-semibold text-white cursor-pointer transition-colors"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Cargar .SRT / .VTT</span>
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto pr-1 space-y-3">
+            {/* Core toggle list */}
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={onDisableAllSubtitles}
+                className={`w-full text-left px-2 py-1.5 rounded-[4px] text-[13px] transition-colors cursor-pointer flex items-center gap-2 ${
+                  isOffSelected
+                    ? 'text-white bg-white/10 font-semibold'
+                    : 'text-[#B3B3B3] hover:text-white hover:bg-white/5'
+                }`}
+              >
+                <span className="w-4 h-4 shrink-0 flex items-center justify-center">
+                  {isOffSelected && <Check className="w-4 h-4 text-white stroke-[2.5]" />}
+                </span>
+                <span>Desactivados</span>
+              </button>
+
+              {externalSubLabel && (
                 <button
-                  key={opt.id}
                   type="button"
-                  onClick={() => onSelectSubtitle(opt.id)}
-                  className={`w-full text-left px-2 py-2 rounded-[4px] text-[14px] transition-colors cursor-pointer flex items-center gap-2.5 ${
-                    isSelected
+                  onClick={onActivateExternalSub}
+                  className={`w-full text-left px-2 py-1.5 rounded-[4px] text-[13px] transition-colors cursor-pointer flex items-center gap-2 ${
+                    externalSubActive
                       ? 'text-white bg-white/10 font-semibold'
                       : 'text-[#B3B3B3] hover:text-white hover:bg-white/5'
                   }`}
                 >
                   <span className="w-4 h-4 shrink-0 flex items-center justify-center">
-                    {isSelected && <Check className="w-4 h-4 text-white stroke-[2.5]" />}
+                    {externalSubActive && (
+                      <Check className="w-4 h-4 text-[#E50914] stroke-[2.5]" />
+                    )}
                   </span>
-                  <span>{opt.label}</span>
+                  <span className="truncate flex-1">{externalSubLabel}</span>
+                  <span className="px-1 py-[1px] text-[9px] font-bold uppercase tracking-wider border border-white/25 rounded-[2px] text-white/90 shrink-0">
+                    EXT
+                  </span>
                 </button>
-              );
-            })}
+              )}
+
+              {hasTextTracks &&
+                embeddedSubtitleOptions.map((opt) => {
+                  const isSelected =
+                    !externalSubActive && subtitleChoice === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onSelectSubtitle(opt.id)}
+                      className={`w-full text-left px-2 py-1.5 rounded-[4px] text-[13px] transition-colors cursor-pointer flex items-center gap-2 ${
+                        isSelected
+                          ? 'text-white bg-white/10 font-semibold'
+                          : 'text-[#B3B3B3] hover:text-white hover:bg-white/5'
+                      }`}
+                    >
+                      <span className="w-4 h-4 shrink-0 flex items-center justify-center">
+                        {isSelected && (
+                          <Check className="w-4 h-4 text-white stroke-[2.5]" />
+                        )}
+                      </span>
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+            </div>
+
+            {/* Subtitle Size Selector */}
+            <div className="pt-2 border-t border-white/10">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#999999] mb-1.5">
+                Tamaño de texto
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {sizeOptions.map((sz) => {
+                  const active = subtitleSize === sz.id;
+                  return (
+                    <button
+                      key={sz.id}
+                      type="button"
+                      onClick={() => onChangeSubtitleSize(sz.id)}
+                      className={`py-1 rounded-[3px] text-[11px] font-semibold border cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-white text-black border-white'
+                          : 'bg-white/5 text-[#CCCCCC] border-white/15 hover:border-white/40 hover:text-white'
+                      }`}
+                    >
+                      {sz.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Wyzie Subs Online Search */}
+            <div className="pt-2 border-t border-white/10 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#999999]">
+                  Buscar en Wyzie Subs
+                </p>
+                <span className="text-[10px] text-[#808080]">sub.wyzie.io</span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1">
+                  <KeyRound className="w-3.5 h-3.5 text-[#808080] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="password"
+                    value={wyzieApiKey}
+                    onChange={(e) => onChangeWyzieApiKey(e.target.value)}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        onSearchWyzie(wyzieApiKey);
+                      }
+                    }}
+                    placeholder="API Key de Wyzie Subs..."
+                    aria-label="API Key de Wyzie Subs"
+                    className="w-full pl-8 pr-2.5 py-1.5 rounded-[3px] bg-black/50 border border-white/20 focus:border-white text-[12px] text-white placeholder-[#777777] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={wyzieSearching}
+                  onClick={() => onSearchWyzie(wyzieApiKey)}
+                  aria-label="Buscar subtítulos en Wyzie"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[3px] bg-[#E50914] hover:bg-[#B20710] disabled:opacity-60 text-white text-[12px] font-bold cursor-pointer transition-colors shrink-0"
+                >
+                  {wyzieSearching ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Search className="w-3.5 h-3.5" />
+                  )}
+                  <span>Buscar</span>
+                </button>
+              </div>
+
+              {wyzieError && (
+                <p className="text-[11px] text-[#E50914] leading-snug">
+                  {wyzieError}
+                </p>
+              )}
+
+              {wyzieTracks.length > 0 && (
+                <div className="space-y-1 max-h-[120px] overflow-y-auto pr-0.5">
+                  {wyzieTracks.map((track) => {
+                    const isSelectedTrack =
+                      externalSubActive && activeWyzieTrackId === track.id;
+                    const isLoadingThis = wyzieLoadingTrackId === track.id;
+                    return (
+                      <button
+                        key={track.id}
+                        type="button"
+                        disabled={isLoadingThis}
+                        onClick={() => onSelectWyzieTrack(track)}
+                        className={`w-full text-left px-2 py-1.5 rounded-[3px] text-[12px] flex items-center gap-2 cursor-pointer transition-colors ${
+                          isSelectedTrack
+                            ? 'bg-white/15 text-white font-semibold'
+                            : 'text-[#CCCCCC] hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        <span className="px-1 py-[1px] text-[9px] font-bold uppercase border border-white/25 rounded-[2px] shrink-0">
+                          {track.language || 'SUB'}
+                        </span>
+                        <span className="truncate flex-1">{track.display}</span>
+                        {isLoadingThis ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : isSelectedTrack ? (
+                          <Check className="w-3.5 h-3.5 text-[#46D369] shrink-0" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
-          {!hasTextTracks && subtitleChoice !== 'off' && (
-            <p className="mt-3 text-[11px] text-[#8E8E8E] leading-snug">
-              Si la fuente incluye pistas embebidas, se activarán en cuanto carguen.
-            </p>
-          )}
         </div>
       </div>
     </motion.div>

@@ -10,6 +10,7 @@ interface InfiniteCatalogGridProps {
   onToggleMyList: (item: MediaItem) => void;
   onPlay: (item: MediaItem) => void;
   onMoreInfo: (item: MediaItem) => void;
+  onOpenEpisodes?: (item: MediaItem) => void;
 }
 
 function InfiniteCatalogGridBase({
@@ -19,6 +20,7 @@ function InfiniteCatalogGridBase({
   onToggleMyList,
   onPlay,
   onMoreInfo,
+  onOpenEpisodes,
 }: InfiniteCatalogGridProps) {
   if (items.length === 0) return null;
 
@@ -54,6 +56,7 @@ function InfiniteCatalogGridBase({
                 onToggleMyList={onToggleMyList}
                 onPlay={onPlay}
                 onMoreInfo={onMoreInfo}
+                onOpenEpisodes={onOpenEpisodes}
               />
             </div>
           );

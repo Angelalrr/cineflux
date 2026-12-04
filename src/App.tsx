@@ -20,24 +20,32 @@ import {
   type PersonalizedCatalogBundle,
 } from './services/tmdb';
 import type { MediaItem, MediaType, NavSection, PlaybackTarget } from './types/tmdb';
+import type { Profile } from './types/profile';
 import { useMyList } from './hooks/useMyList';
 import { useProfiles } from './hooks/useProfiles';
+import { useReminders } from './hooks/useReminders';
 import { useWatchProgress } from './hooks/useWatchProgress';
 import { getMediaTitle, inferMediaType } from './utils/mediaHelpers';
 import {
   buildRelatedSearchSuggestions,
   filterKidsMedia,
   getGenreDisplayLabel,
+  isValidProfilePin,
 } from './utils/profileHelpers';
+import { pickSmartShuffleItem } from './utils/shuffleHelpers';
+import { getWatchProgressKey } from './utils/watchProgressHelpers';
 import { Navbar } from './components/Navbar';
 import { HeroBillboard, HeroErrorState } from './components/HeroBillboard';
 import { RowCarousel } from './components/RowCarousel';
 import { CatalogGridView } from './components/CatalogGridView';
 import { InfiniteCatalogGrid } from './components/InfiniteCatalogGrid';
+import { NovedadesPopularView } from './components/NovedadesPopularView';
 import { DetailModal } from './components/DetailModal';
 import { TrailerModal } from './components/TrailerModal';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { SplashIntro } from './components/SplashIntro';
+import { ProfileSwitchIntro } from './components/ProfileSwitchIntro';
+import { ProfilePinModal } from './components/ProfilePinModal';
 import { WhoIsWatching } from './components/WhoIsWatching';
 
 interface HomeCatalogState {
@@ -161,6 +169,9 @@ export default function App() {
   } = useProfiles();
 
   const [managingProfilesOverlay, setManagingProfilesOverlay] = useState(false);
+  const [showProfileIntro, setShowProfileIntro] = useState(false);
+  const [pendingPinSwitchProfile, setPendingPinSwitchProfile] =
+    useState<Profile | null>(null);
 
   const [activeSection, setActiveSection] = useState<NavSection>('inicio');
   const [catalog, setCatalog] = useState<HomeCatalogState>(EMPTY_CATALOG);
@@ -191,13 +202,18 @@ export default function App() {
   const searchLoadingMoreRef = useRef(false);
 
   const [detailItem, setDetailItem] = useState<MediaItem | null>(null);
+  const [detailOpenEpisodes, setDetailOpenEpisodes] = useState(false);
   const [trailerItem, setTrailerItem] = useState<MediaItem | null>(null);
   const [playerTarget, setPlayerTarget] = useState<PlaybackTarget | null>(null);
+  const shuffleHistoryRef = useRef<Set<string>>(new Set());
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const { myList, isInMyList, toggleMyList } = useMyList(
+    activeProfile?.id ?? null
+  );
+  const { reminderKeys, hasReminder, toggleReminder } = useReminders(
     activeProfile?.id ?? null
   );
 
@@ -350,6 +366,7 @@ export default function App() {
       error ||
       loadingInfiniteRef.current ||
       activeSection === 'mi-lista' ||
+      activeSection === 'novedades' ||
       searchQuery.trim().length > 0 ||
       !genreCatalog
     ) {
@@ -451,6 +468,7 @@ export default function App() {
       managingProfilesOverlay ||
       loading ||
       activeSection === 'mi-lista' ||
+      activeSection === 'novedades' ||
       searchQuery.trim()
     ) {
       return;
@@ -567,6 +585,16 @@ export default function App() {
     }
   }, [debouncedQuery, genreCatalog, kidsMode, searchHasMore, searchPage]);
 
+  const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToastMessage(msg);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 2400);
+  }, []);
+
   const handleDismissSplash = useCallback(() => {
     setShowSplash(false);
   }, []);
@@ -575,11 +603,27 @@ export default function App() {
     (id: string) => {
       selectProfile(id);
       setManagingProfilesOverlay(false);
+      setPendingPinSwitchProfile(null);
       setActiveSection('inicio');
       setSearchQuery('');
+      shuffleHistoryRef.current.clear();
+      setShowProfileIntro(true);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     [selectProfile]
+  );
+
+  const handleSwitchProfileFromNavbar = useCallback(
+    (id: string) => {
+      const target = profiles.find((p) => p.id === id);
+      if (!target) return;
+      if (isValidProfilePin(target.pin)) {
+        setPendingPinSwitchProfile(target);
+        return;
+      }
+      handleSelectProfile(id);
+    },
+    [handleSelectProfile, profiles]
   );
 
   const handleSelectSection = useCallback((section: NavSection) => {
@@ -617,7 +661,81 @@ export default function App() {
     [getProgressForItem]
   );
 
+  const launchShufflePlayback = useCallback(
+    (excludeCurrent = false) => {
+      if (!activeProfile) return;
+      if (excludeCurrent && playerTarget) {
+        const curType = inferMediaType(playerTarget.item);
+        shuffleHistoryRef.current.add(
+          getWatchProgressKey(playerTarget.item.id, curType)
+        );
+      }
+
+      let picked = pickSmartShuffleItem({
+        pool: localPoolRef.current,
+        favoriteGenres: activeProfile.favoriteGenres,
+        kidsMode,
+        progressMap,
+        excludeKeys: shuffleHistoryRef.current,
+      });
+
+      if (!picked && shuffleHistoryRef.current.size > 0) {
+        shuffleHistoryRef.current.clear();
+        picked = pickSmartShuffleItem({
+          pool: localPoolRef.current,
+          favoriteGenres: activeProfile.favoriteGenres,
+          kidsMode,
+          progressMap,
+          excludeKeys: shuffleHistoryRef.current,
+        });
+      }
+
+      if (!picked) {
+        showToast('Cargando recomendaciones para reproducir...');
+        return;
+      }
+
+      const tmdbType = inferMediaType(picked);
+      shuffleHistoryRef.current.add(getWatchProgressKey(picked.id, tmdbType));
+      const saved = getProgressForItem(picked);
+      if (tmdbType === 'tv') {
+        const s = saved?.season ?? 1;
+        const e = saved?.episode ?? 1;
+        setPlayerTarget({
+          item: picked,
+          mediaType: 'series',
+          season: s,
+          episode: e,
+          subtitle: saved?.episodeName
+            ? `T${s}:E${e} - ${saved.episodeName}`
+            : `T${s}:E${e}`,
+          shuffleMode: true,
+        });
+      } else {
+        setPlayerTarget({
+          item: picked,
+          mediaType: 'movie',
+          shuffleMode: true,
+        });
+      }
+    },
+    [
+      activeProfile,
+      getProgressForItem,
+      kidsMode,
+      playerTarget,
+      progressMap,
+      showToast,
+    ]
+  );
+
   const handleMoreInfo = useCallback((item: MediaItem) => {
+    setDetailOpenEpisodes(false);
+    setDetailItem(item);
+  }, []);
+
+  const handleOpenEpisodes = useCallback((item: MediaItem) => {
+    setDetailOpenEpisodes(true);
     setDetailItem(item);
   }, []);
 
@@ -627,18 +745,24 @@ export default function App() {
       const alreadyInList = isInMyList(item.id, mediaType);
       toggleMyList(item);
       const title = getMediaTitle(item);
-
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-      setToastMessage(
+      showToast(
         alreadyInList ? `Quitado de Mi lista: ${title}` : 'Agregado a Mi lista'
       );
-      toastTimerRef.current = window.setTimeout(() => {
-        setToastMessage(null);
-      }, 2400);
     },
-    [isInMyList, toggleMyList]
+    [isInMyList, showToast, toggleMyList]
+  );
+
+  const handleToggleReminder = useCallback(
+    (itemId: number, mediaType: MediaType) => {
+      const already = hasReminder(itemId, mediaType);
+      toggleReminder(itemId, mediaType);
+      showToast(
+        already
+          ? 'Recordatorio desactivado'
+          : 'Recordatorio activado para el estreno'
+      );
+    },
+    [hasReminder, showToast, toggleReminder]
   );
 
   const heroItems = useMemo(() => {
@@ -674,13 +798,6 @@ export default function App() {
       return pickTop6(pool);
     }
 
-    if (activeSection === 'novedades') {
-      const pool = kidsMode
-        ? [...catalog.nowPlaying, ...catalog.upcoming, ...catalog.trending]
-        : [...catalog.nowPlaying, ...catalog.upcoming, ...catalog.trending];
-      return pickTop6(pool);
-    }
-
     const homePool =
       catalog.personalized.recommended.length > 0
         ? [...catalog.personalized.recommended, ...catalog.trending]
@@ -700,7 +817,13 @@ export default function App() {
   );
 
   const isSearching = searchQuery.trim().length > 0;
-  const anyModalOpen = Boolean(detailItem || trailerItem || playerTarget);
+  const anyModalOpen = Boolean(
+    detailItem ||
+      trailerItem ||
+      playerTarget ||
+      pendingPinSwitchProfile ||
+      showProfileIntro
+  );
 
   const currentViewKey = !activeProfile
     ? 'who-is-watching'
@@ -715,6 +838,12 @@ export default function App() {
       <div className="min-h-screen bg-[#141414] text-white flex flex-col">
         <AnimatePresence>
           {showSplash && <SplashIntro onDismiss={handleDismissSplash} />}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {showProfileIntro && (
+            <ProfileSwitchIntro onFinish={() => setShowProfileIntro(false)} />
+          )}
         </AnimatePresence>
 
         <AnimatePresence mode="wait">
@@ -754,13 +883,16 @@ export default function App() {
                 searchQuery={searchQuery}
                 onSearchChange={setSearchQuery}
                 myListCount={myList.length}
+                remindersCount={reminderKeys.length}
                 profiles={profiles}
                 activeProfile={activeProfile}
-                onSwitchProfile={handleSelectProfile}
+                onSwitchProfile={handleSwitchProfileFromNavbar}
                 onManageProfiles={() => setManagingProfilesOverlay(true)}
+                onShufflePlay={() => launchShufflePlayback(false)}
                 onSignOut={() => {
                   setSearchQuery('');
                   setManagingProfilesOverlay(false);
+                  setPendingPinSwitchProfile(null);
                   signOutProfile();
                 }}
               />
@@ -793,6 +925,7 @@ export default function App() {
                         onToggleMyList={handleToggleMyList}
                         onPlay={handlePlay}
                         onMoreInfo={handleMoreInfo}
+                        onOpenEpisodes={handleOpenEpisodes}
                       />
                     </motion.div>
                   ) : activeSection === 'mi-lista' ? (
@@ -815,7 +948,27 @@ export default function App() {
                         onToggleMyList={handleToggleMyList}
                         onPlay={handlePlay}
                         onMoreInfo={handleMoreInfo}
+                        onOpenEpisodes={handleOpenEpisodes}
                         onBackHome={() => handleSelectSection('inicio')}
+                      />
+                    </motion.div>
+                  ) : activeSection === 'novedades' ? (
+                    <motion.div
+                      key={`novedades-${activeProfile.id}`}
+                      variants={SECTION_TRANSITION_VARIANTS}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                    >
+                      <NovedadesPopularView
+                        kidsMode={kidsMode}
+                        genreMap={genreMap}
+                        isInMyList={isInMyList}
+                        onToggleMyList={handleToggleMyList}
+                        hasReminder={hasReminder}
+                        onToggleReminder={handleToggleReminder}
+                        onPlay={handlePlay}
+                        onMoreInfo={handleMoreInfo}
                       />
                     </motion.div>
                   ) : error ? (
@@ -891,6 +1044,7 @@ export default function App() {
                                 onToggleMyList={handleToggleMyList}
                                 onPlay={handlePlay}
                                 onMoreInfo={handleMoreInfo}
+                                onOpenEpisodes={handleOpenEpisodes}
                               />
                               <RowCarousel
                                 title="Las 10 series animadas más populares"
@@ -902,6 +1056,7 @@ export default function App() {
                                 onToggleMyList={handleToggleMyList}
                                 onPlay={handlePlay}
                                 onMoreInfo={handleMoreInfo}
+                                onOpenEpisodes={handleOpenEpisodes}
                               />
                               <RowCarousel
                                 title="Solo en CINEFLUX"
@@ -913,6 +1068,7 @@ export default function App() {
                                 onToggleMyList={handleToggleMyList}
                                 onPlay={handlePlay}
                                 onMoreInfo={handleMoreInfo}
+                                onOpenEpisodes={handleOpenEpisodes}
                               />
                               <RowCarousel
                                 title="Películas animadas favoritas"
@@ -941,6 +1097,7 @@ export default function App() {
                                   onToggleMyList={handleToggleMyList}
                                   onPlay={handlePlay}
                                   onMoreInfo={handleMoreInfo}
+                                  onOpenEpisodes={handleOpenEpisodes}
                                 />
                               )}
                               <RowCarousel
@@ -957,6 +1114,7 @@ export default function App() {
                                 onToggleMyList={handleToggleMyList}
                                 onPlay={handlePlay}
                                 onMoreInfo={handleMoreInfo}
+                                onOpenEpisodes={handleOpenEpisodes}
                               />
                               <RowCarousel
                                 title={`Porque te gusta ${primaryGenreLabel}`}
@@ -972,6 +1130,7 @@ export default function App() {
                                 onToggleMyList={handleToggleMyList}
                                 onPlay={handlePlay}
                                 onMoreInfo={handleMoreInfo}
+                                onOpenEpisodes={handleOpenEpisodes}
                               />
                               <RowCarousel
                                 title={`Top 10 elegido para ${activeProfile.name}`}
@@ -987,6 +1146,7 @@ export default function App() {
                                 onToggleMyList={handleToggleMyList}
                                 onPlay={handlePlay}
                                 onMoreInfo={handleMoreInfo}
+                                onOpenEpisodes={handleOpenEpisodes}
                               />
                               <RowCarousel
                                 title="Solo en CINEFLUX"
@@ -998,6 +1158,7 @@ export default function App() {
                                 onToggleMyList={handleToggleMyList}
                                 onPlay={handlePlay}
                                 onMoreInfo={handleMoreInfo}
+                                onOpenEpisodes={handleOpenEpisodes}
                               />
                               <RowCarousel
                                 title="Tendencias ahora"
@@ -1009,6 +1170,7 @@ export default function App() {
                                 onToggleMyList={handleToggleMyList}
                                 onPlay={handlePlay}
                                 onMoreInfo={handleMoreInfo}
+                                onOpenEpisodes={handleOpenEpisodes}
                               />
                               <RowCarousel
                                 title="Aclamadas por la crítica"
@@ -1037,6 +1199,7 @@ export default function App() {
                               onToggleMyList={handleToggleMyList}
                               onPlay={handlePlay}
                               onMoreInfo={handleMoreInfo}
+                              onOpenEpisodes={handleOpenEpisodes}
                             />
                             <RowCarousel
                               title="Las 10 series más populares hoy"
@@ -1048,6 +1211,7 @@ export default function App() {
                               onToggleMyList={handleToggleMyList}
                               onPlay={handlePlay}
                               onMoreInfo={handleMoreInfo}
+                              onOpenEpisodes={handleOpenEpisodes}
                             />
                             <RowCarousel
                               title="Series aclamadas por la crítica"
@@ -1059,6 +1223,7 @@ export default function App() {
                               onToggleMyList={handleToggleMyList}
                               onPlay={handlePlay}
                               onMoreInfo={handleMoreInfo}
+                              onOpenEpisodes={handleOpenEpisodes}
                             />
                           </>
                         )}
@@ -1101,44 +1266,6 @@ export default function App() {
                           </>
                         )}
 
-                        {activeSection === 'novedades' && (
-                          <>
-                            <RowCarousel
-                              title="Tendencias de la semana"
-                              items={catalog.trending}
-                              variant="landscape"
-                              loading={loading}
-                              genreMap={genreMap}
-                              isInMyList={isInMyList}
-                              onToggleMyList={handleToggleMyList}
-                              onPlay={handlePlay}
-                              onMoreInfo={handleMoreInfo}
-                            />
-                            <RowCarousel
-                              title="Próximos estrenos"
-                              items={catalog.upcoming}
-                              variant="landscape"
-                              loading={loading}
-                              genreMap={genreMap}
-                              isInMyList={isInMyList}
-                              onToggleMyList={handleToggleMyList}
-                              onPlay={handlePlay}
-                              onMoreInfo={handleMoreInfo}
-                            />
-                            <RowCarousel
-                              title="Las 10 series más populares hoy"
-                              items={catalog.top10Series}
-                              variant="top10"
-                              loading={loading}
-                              genreMap={genreMap}
-                              isInMyList={isInMyList}
-                              onToggleMyList={handleToggleMyList}
-                              onPlay={handlePlay}
-                              onMoreInfo={handleMoreInfo}
-                            />
-                          </>
-                        )}
-
                         {/* Phase 1: Dynamic Genre Rows */}
                         {dynamicRows.map((row) => (
                           <RowCarousel
@@ -1152,6 +1279,7 @@ export default function App() {
                             onToggleMyList={handleToggleMyList}
                             onPlay={handlePlay}
                             onMoreInfo={handleMoreInfo}
+                            onOpenEpisodes={handleOpenEpisodes}
                           />
                         ))}
 
@@ -1163,6 +1291,7 @@ export default function App() {
                           onToggleMyList={handleToggleMyList}
                           onPlay={handlePlay}
                           onMoreInfo={handleMoreInfo}
+                          onOpenEpisodes={handleOpenEpisodes}
                         />
 
                         {/* Infinite Scroll Sentinel */}
@@ -1188,23 +1317,43 @@ export default function App() {
 
         {/* Modals */}
         <AnimatePresence>
+          {pendingPinSwitchProfile && (
+            <ProfilePinModal
+              profile={pendingPinSwitchProfile}
+              onSuccess={() => handleSelectProfile(pendingPinSwitchProfile.id)}
+              onCancel={() => setPendingPinSwitchProfile(null)}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
           {detailItem && (
             <DetailModal
               key={`detail-${inferMediaType(detailItem)}-${detailItem.id}`}
               item={detailItem}
               genreMap={genreMap}
               savedProgress={getProgressForItem(detailItem)}
+              initialScrollToEpisodes={detailOpenEpisodes}
               inMyList={isInMyList(detailItem.id, inferMediaType(detailItem))}
               onToggleMyList={handleToggleMyList}
+              onSelectMediaItem={(nextItem) => {
+                setDetailOpenEpisodes(false);
+                setDetailItem(nextItem);
+              }}
               onPlay={(target) => {
                 setDetailItem(null);
+                setDetailOpenEpisodes(false);
                 setPlayerTarget(target);
               }}
               onPlayTrailer={(item) => {
                 setDetailItem(null);
+                setDetailOpenEpisodes(false);
                 setTrailerItem(item);
               }}
-              onClose={() => setDetailItem(null)}
+              onClose={() => {
+                setDetailItem(null);
+                setDetailOpenEpisodes(false);
+              }}
             />
           )}
         </AnimatePresence>
@@ -1217,6 +1366,11 @@ export default function App() {
               savedProgress={getProgressForItem(playerTarget.item)}
               onSaveProgress={saveProgress}
               onTargetChange={setPlayerTarget}
+              onShuffleNext={
+                playerTarget.shuffleMode
+                  ? () => launchShufflePlayback(true)
+                  : undefined
+              }
               onClose={() => setPlayerTarget(null)}
               onWatchTrailer={() => {
                 const item = playerTarget.item;
