@@ -187,28 +187,33 @@ export interface SeekHealDecisionInput {
   anchorTime: number;
   /** Fin del buffer disponible. */
   bufferedEnd: number;
-  /** Reintentos en sitio ya consumidos para este salto. */
-  inPlaceRetries: number;
+  /** El elemento sigue resolviendo el salto. */
+  seeking: boolean;
+  /** readyState del elemento (0..4). */
+  readyState: number;
 }
 
 /**
- * Decide si un salto realmente necesita cambio de fuente.
- * Un salto lento no es un salto roto: si el video sigue avanzando,
- * ya llego cerca del objetivo, o el buffer cubre el destino,
- * se sigue reproduciendo en la misma fuente.
+ * Decide si un salto necesita curacion (reintento en sitio o cambio de fuente).
+ * Un salto lento no es un salto roto: si el elemento ya tiene datos para
+ * reproducir, el buffer cubre el destino, o la posicion avanzo, no se toca
+ * la fuente. Una posicion clavada sin datos, o un seeking eterno, si estan rotos.
  */
 export function shouldHealSeek(params: SeekHealDecisionInput): boolean {
   if (params.videoError) return true;
-  if (Math.abs(params.currentTime - params.targetTime) <= 2.5) return false;
-  if (params.currentTime > params.anchorTime + 0.5) return false;
-  if (
+  if (params.readyState >= 2 && !params.seeking) return false;
+
+  const atTarget = Math.abs(params.currentTime - params.targetTime) <= 2.5;
+  const advanced = params.currentTime > params.anchorTime + 0.5;
+  const bufferCoversTarget =
     Number.isFinite(params.bufferedEnd) &&
-    params.bufferedEnd >= params.targetTime - 0.5
-  ) {
-    return false;
-  }
-  // Un solo reintento en sitio antes de rotar de servidor.
-  return params.inPlaceRetries >= 1;
+    params.bufferedEnd >= params.targetTime - 0.5;
+
+  // Clavado en el destino pero sin datos: seeking eterno.
+  if (atTarget) return params.seeking || params.readyState < 2;
+  if (advanced) return false;
+  if (bufferCoversTarget && !params.seeking) return false;
+  return true;
 }
 
 export function canBackgroundCacheStream(

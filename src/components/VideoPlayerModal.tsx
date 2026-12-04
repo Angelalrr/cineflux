@@ -822,7 +822,8 @@ export function VideoPlayerModal({
               currentTime: video.currentTime,
               anchorTime: seekAnchorRef.current.time,
               bufferedEnd: buffered,
-              inPlaceRetries: seekInPlaceRetriesRef.current,
+              seeking: Boolean(video.seeking),
+              readyState: video.readyState,
             })
           : true;
 
@@ -836,7 +837,13 @@ export function VideoPlayerModal({
         }
 
         // 1. Reintento en sitio: mismo servidor, mismo motor, un solo intento.
-        if (video && !video.error && seekInPlaceRetriesRef.current < 1) {
+        //    No sirve si el elemento quedo con seeking eterno: ahi toca otra fuente.
+        if (
+          video &&
+          !video.error &&
+          !video.seeking &&
+          seekInPlaceRetriesRef.current < 1
+        ) {
           seekInPlaceRetriesRef.current += 1;
           seekAnchorRef.current = { time: video.currentTime, atMs: Date.now() };
           seekPendingTargetRef.current = failedTargetTime;
@@ -979,6 +986,9 @@ export function VideoPlayerModal({
         exhaustedStreamIdsRef.current.add(failedAttempt.streamId);
         setHasPlayableStream(false);
         hasPlayableRef.current = false;
+        // La fuente anterior dejo de ser valida: el proximo error del elemento
+        // debe avanzar de verdad, no volver al ciclo de curacion de salto.
+        hasStartedRef.current = false;
       }
 
       setActiveAttempt(next);
@@ -1628,12 +1638,15 @@ export function VideoPlayerModal({
         stage: 'none',
       };
 
-      // Arm 8s seekWatchdog whenever seeking over remote stream
+      // Arm seekWatchdog whenever seeking over remote stream.
+      // Si el servidor no expone rangos, el reintento en sitio no sirve:
+      // se busca otra fuente directo, sin dejar el video clavado.
       if (!isBlobOrLocal && hasStartedRef.current) {
         clearSeekWatchdog();
         seekPendingTargetRef.current = targetTime;
         seekAnchorRef.current = { time: fromTime, atMs: Date.now() };
-        seekInPlaceRetriesRef.current = 0;
+        seekInPlaceRetriesRef.current = limitedByServer ? 1 : 0;
+        const healDelayMs = limitedByServer ? 3500 : 8000;
         seekWatchdogTimerRef.current = window.setTimeout(() => {
           const vid = videoRef.current;
           const bufEnd =
@@ -1647,7 +1660,8 @@ export function VideoPlayerModal({
                 currentTime: vid.currentTime,
                 anchorTime: seekAnchorRef.current.time,
                 bufferedEnd: bufEnd,
-                inPlaceRetries: 0,
+                seeking: Boolean(vid.seeking),
+                readyState: vid.readyState,
               })
             : true;
           if (!heal) {
@@ -1656,8 +1670,10 @@ export function VideoPlayerModal({
             void vid?.play().catch(() => {});
             return;
           }
-          void runSeekAutoHealing(targetTime);
-        }, 8000);
+          void runSeekAutoHealing(
+            limitedByServer ? clampedRequested : targetTime
+          );
+        }, healDelayMs);
       }
 
       video.currentTime = targetTime;
