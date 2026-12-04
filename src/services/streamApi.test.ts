@@ -1,9 +1,12 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildStreamEndpointUrl,
   classifyAndParseStream,
   parseAndOrganizeStreams,
+  getStreams,
+  isStreamCacheFresh,
+  clearStreamCache,
   STREAM_BASE_URL,
 } from './streamApi.ts';
 
@@ -27,7 +30,7 @@ test('buildStreamEndpointUrl validates IMDb/tmdb ID format and builds movie/seri
 test('classifyAndParseStream parses real Notorrent streams including [NEW FREE], Premium - Notorrent, and MPV/VLC hints', () => {
   const newFreeDirect = classifyAndParseStream(
     {
-      name: '🌐 480p - VLC Player',
+      name: 'ðŸŒ 480p - VLC Player',
       title: 'Original Audio [NEW FREE]\nHakunaymatata - Notorrent',
       url: 'https://addon.notorrent2.workers.dev/redirect?p=5987504.abc',
     },
@@ -43,7 +46,7 @@ test('classifyAndParseStream parses real Notorrent streams including [NEW FREE],
 
   const trialPremium = classifyAndParseStream(
     {
-      name: '🇲🇽 1080p - MPV Player',
+      name: 'ðŸ‡²ðŸ‡½ 1080p - MPV Player',
       title: 'Audio Latino [FREE TRIAL]\nPremium - Notorrent',
       url: 'https://addon.notorrent2.workers.dev/redirect?p=5987504.def',
     },
@@ -58,7 +61,7 @@ test('classifyAndParseStream parses real Notorrent streams including [NEW FREE],
   assert.equal(trialPremium.languageFlag, 'LAT');
 
   const notice = classifyAndParseStream(
-    { name: '🔒 4K/1080p', title: '9 Premium Streams Available\n🇬🇧🇲🇽 🇹🇷' },
+    { name: 'ðŸ”’ 4K/1080p', title: '9 Premium Streams Available\nðŸ‡¬ðŸ‡§ðŸ‡²ðŸ‡½ ðŸ‡¹ðŸ‡·' },
     2
   );
   assert.equal(notice.kind, 'externo');
@@ -66,43 +69,43 @@ test('classifyAndParseStream parses real Notorrent streams including [NEW FREE],
 
 test('parseAndOrganizeStreams prioritizes real Notorrent sample streams accurately', () => {
   const organized = parseAndOrganizeStreams([
-    { name: '🔒 4K/1080p', title: '9 Premium Streams Available' },
+    { name: 'ðŸ”’ 4K/1080p', title: '9 Premium Streams Available' },
     {
-      name: '🌐 1080p - MPV Player',
+      name: 'ðŸŒ 1080p - MPV Player',
       title: 'Original Audio [FREE TRIAL]\nFlixer - Notorrent',
       url: 'https://addon.notorrent2.workers.dev/redirect?p=orig-trial',
     },
     {
-      name: '🌐 480p - VLC Player',
+      name: 'ðŸŒ 480p - VLC Player',
       title: 'Original Audio [NEW FREE]\nHakunaymatata - Notorrent',
       url: 'https://addon.notorrent2.workers.dev/redirect?p=orig-newfree',
     },
     {
-      name: '🌐 480p - VLC Player',
+      name: 'ðŸŒ 480p - VLC Player',
       title: 'Original Audio [FREE]\nBPlay - Notorrent',
       url: 'https://addon.notorrent2.workers.dev/redirect?p=orig-free',
     },
     {
-      name: '🇲🇽 720p - MPV Player',
+      name: 'ðŸ‡²ðŸ‡½ 720p - MPV Player',
       title: 'Audio Latino [FREE]\nVidPlay - Notorrent',
       url: 'https://addon.notorrent2.workers.dev/redirect?p=lat-free',
     },
     {
-      name: '🇲🇽 1080p - MPV Player',
+      name: 'ðŸ‡²ðŸ‡½ 1080p - MPV Player',
       title: 'Audio Latino [FREE TRIAL]\nPremium - Notorrent',
       url: 'https://addon.notorrent2.workers.dev/redirect?p=lat-trial',
     },
     {
-      name: '🇪🇸 1080p - MPV Player',
+      name: 'ðŸ‡ªðŸ‡¸ 1080p - MPV Player',
       title: 'Audio Castellano [FREE TRIAL]\nFastPlay - Notorrent',
       url: 'https://addon.notorrent2.workers.dev/redirect?p=es-trial',
     },
     {
-      name: '🇹🇷 720p - MPV Player',
-      title: 'Türkçe Ses [FREE]\nVidPlay - Notorrent',
+      name: 'ðŸ‡¹ðŸ‡· 720p - MPV Player',
+      title: 'TÃ¼rkÃ§e Ses [FREE]\nVidPlay - Notorrent',
       url: 'https://addon.notorrent2.workers.dev/redirect?p=tr-free',
     },
-    { name: '☑️ Discord', title: 'Join our Discord' },
+    { name: 'â˜‘ï¸ Discord', title: 'Join our Discord' },
   ]);
 
   assert.equal(organized.externalNotices.length, 2);
@@ -120,3 +123,69 @@ test('parseAndOrganizeStreams prioritizes real Notorrent sample streams accurate
     ]
   );
 });
+
+test('isStreamCacheFresh honours the cache window boundaries', () => {
+  const entry = { result: { endpointUrl: 'x', directStreams: [], torrentStreams: [], externalNotices: [], allStreams: [] }, storedAt: 1000, expiresAt: 2000 };
+  assert.equal(isStreamCacheFresh(entry, 1999), true);
+  assert.equal(isStreamCacheFresh(entry, 2000), false);
+  assert.equal(isStreamCacheFresh(entry, 5000), false);
+});
+
+test('getStreams caches both filled and empty results, and bypassCache forces a refetch', async () => {
+  clearStreamCache();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    return new Response(
+      JSON.stringify({
+        streams: [
+          {
+            name: '1080p - MPV Player',
+            title: 'Audio Latino [FREE]\nVidPlay - Notorrent',
+            url: 'https://addon.notorrent2.workers.dev/redirect?p=cache-lat',
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const first = await getStreams('movie', 'tt1375666');
+    const second = await getStreams('movie', 'tt1375666');
+    assert.equal(calls, 1);
+    assert.equal(first.directStreams.length, 1);
+    assert.equal(second.directStreams[0].url, first.directStreams[0].url);
+    await getStreams('movie', 'tt1375666', undefined, undefined, { bypassCache: true });
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearStreamCache();
+  }
+});
+
+test('getStreams caches an empty payload instead of refetching on every open', async () => {
+  clearStreamCache();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ streams: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const empty = await getStreams('movie', 'tmdb_27205');
+    const again = await getStreams('movie', 'tmdb_27205');
+    assert.equal(calls, 1);
+    assert.equal(empty.directStreams.length, 0);
+    assert.equal(again.directStreams.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearStreamCache();
+  }
+});
+

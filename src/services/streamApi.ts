@@ -73,8 +73,31 @@ export class StreamFetchError extends Error {
   }
 }
 
-const streamCache = new Map<string, StreamsResult>();
+interface StreamCacheEntry {
+  result: StreamsResult;
+  storedAt: number;
+  expiresAt: number;
+}
+
+/** Resultado con fuentes: se reutiliza mientras dure la ventana. */
+export const STREAM_CACHE_TTL_MS = 10 * 60 * 1000;
+/** Resultado vacío: se guarda menos tiempo para no repetir redes caídas. */
+export const STREAM_EMPTY_CACHE_TTL_MS = 60 * 1000;
+
+const streamCache = new Map<string, StreamCacheEntry>();
 const inFlightStreams = new Map<string, Promise<StreamsResult>>();
+
+export function isStreamCacheFresh(
+  entry: StreamCacheEntry,
+  now: number = Date.now()
+): boolean {
+  return entry.expiresAt > now;
+}
+
+export function clearStreamCache(): void {
+  streamCache.clear();
+  inFlightStreams.clear();
+}
 
 export function buildStreamEndpointUrl(
   mediaType: StreamMediaType,
@@ -312,7 +335,8 @@ export async function getStreams(
   const bypassCache = Boolean(options?.bypassCache);
   if (!bypassCache) {
     const cached = streamCache.get(endpointUrl);
-    if (cached) return cached;
+    if (cached && isStreamCacheFresh(cached)) return cached.result;
+    if (cached) streamCache.delete(endpointUrl);
 
     const existingFlight = inFlightStreams.get(endpointUrl);
     if (existingFlight) return existingFlight;
@@ -364,7 +388,21 @@ export async function getStreams(
     };
 
     if (result.directStreams.length > 0) {
-      streamCache.set(endpointUrl, result);
+      const now = Date.now();
+      streamCache.set(endpointUrl, {
+        result,
+        storedAt: now,
+        expiresAt: now + STREAM_CACHE_TTL_MS,
+      });
+    } else {
+      // Sin fuentes directas no se descarta del todo: cachear evita
+      // martillar el addon cuando el título simplemente no tiene espejos.
+      const now = Date.now();
+      streamCache.set(endpointUrl, {
+        result,
+        storedAt: now,
+        expiresAt: now + STREAM_EMPTY_CACHE_TTL_MS,
+      });
     }
     return result;
   })().finally(() => {
