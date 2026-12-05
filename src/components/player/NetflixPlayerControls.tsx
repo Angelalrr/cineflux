@@ -29,6 +29,7 @@ import {
   getImageUrl,
 } from '../../services/tmdb';
 import type { ParsedStream, StreamAddon } from '../../services/streamApi';
+import { checkAddonsHealth } from '../../services/streamApi';
 import type { WyzieSubtitleTrack } from '../../services/subtitlesApi';
 import {
   PLAYBACK_SPEEDS,
@@ -319,6 +320,25 @@ export function NetflixAudioSubtitlesPopover({
 }: AudioSubtitlesPopoverProps) {
   const subtitleFileInputRef = useRef<HTMLInputElement>(null);
   const [addonUrl, setAddonUrl] = useState('');
+  const [addonHealth, setAddonHealth] = useState<
+    Record<string, { ok: boolean; detail: string }>
+  >({});
+  const [checkingAddons, setCheckingAddons] = useState(false);
+
+  const handleCheckAddons = async () => {
+    if (checkingAddons) return;
+    setCheckingAddons(true);
+    try {
+      const results = await checkAddonsHealth(addons);
+      const next: Record<string, { ok: boolean; detail: string }> = {};
+      for (const item of results) {
+        next[item.addon.id] = { ok: item.ok, detail: item.detail };
+      }
+      setAddonHealth(next);
+    } finally {
+      setCheckingAddons(false);
+    }
+  };
 
   const visibleStreams = onlyFreeFilter
     ? streams.filter((s) => s.isFree)
@@ -435,29 +455,56 @@ export function NetflixAudioSubtitlesPopover({
           </div>
 
           <div className="mt-2 pt-2 border-t border-white/10 shrink-0">
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="flex items-center justify-between mb-1.5 gap-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-[#8C8C8C]">
                 Addons Stremio ({addons.length})
               </span>
-              {failedAddons && failedAddons.length > 0 && (
-                <span className="text-[10px] text-[#8C8C8C]">
-                  {failedAddons.length} sin respuesta
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {failedAddons && failedAddons.length > 0 && (
+                  <span className="text-[10px] text-[#8C8C8C]">
+                    {failedAddons.length} sin respuesta
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCheckAddons}
+                  disabled={checkingAddons}
+                  className="text-[10px] font-semibold px-1.5 py-[1px] rounded-[2px] bg-white/10 hover:bg-white/20 border border-white/15 text-white cursor-pointer disabled:opacity-50 disabled:cursor-default"
+                >
+                  {checkingAddons ? 'Probando…' : 'Probar'}
+                </button>
+              </div>
             </div>
             <div className="flex flex-wrap gap-1 mb-1.5 max-h-[92px] overflow-y-auto">
               {addons.map((addon) => {
+                const health = addonHealth[addon.id];
                 const failed = Boolean(failedAddons?.includes(addon.label));
+                const dead = health ? !health.ok : failed;
+                const title = health
+                  ? `${addon.label}: ${health.detail}`
+                  : failed
+                    ? `${addon.label} no respondió`
+                    : addon.baseUrl;
                 return (
                   <span
                     key={addon.id}
-                    title={failed ? `${addon.label} no respondió` : addon.baseUrl}
+                    title={title}
                     className={
-                      failed
+                      dead
                         ? 'inline-flex items-center gap-1 px-1.5 py-[1px] text-[10px] rounded-[2px] bg-white/5 border border-white/10 text-[#6E6E6E] line-through'
                         : 'inline-flex items-center gap-1 px-1.5 py-[1px] text-[10px] rounded-[2px] bg-white/10 border border-white/15 text-white'
                     }
                   >
+                    <span
+                      aria-hidden="true"
+                      className={
+                        dead
+                          ? 'w-1.5 h-1.5 rounded-full bg-[#E50914]'
+                          : health
+                            ? 'w-1.5 h-1.5 rounded-full bg-[#46D369]'
+                            : 'w-1.5 h-1.5 rounded-full bg-[#6E6E6E]'
+                      }
+                    />
                     {addon.label}
                     {!addon.builtin && (
                       <button

@@ -666,15 +666,20 @@ export async function getStreams(
     };
 
     const now = Date.now();
-    streamCache.set(cacheKey, {
-      result,
-      storedAt: now,
-      expiresAt:
-        now +
-        (result.directStreams.length > 0
-          ? STREAM_CACHE_TTL_MS
-          : STREAM_EMPTY_CACHE_TTL_MS),
-    });
+    // Si algún addon falló y no hay fuentes, no se cachea el vacío: el
+    // siguiente intento debe volver a preguntar a los que estaban caídos.
+    const shouldCache = result.directStreams.length > 0 || failedAddons.length === 0;
+    if (shouldCache) {
+      streamCache.set(cacheKey, {
+        result,
+        storedAt: now,
+        expiresAt:
+          now +
+          (result.directStreams.length > 0
+            ? STREAM_CACHE_TTL_MS
+            : STREAM_EMPTY_CACHE_TTL_MS),
+      });
+    }
     return result;
   })().finally(() => {
     inFlightStreams.delete(cacheKey);
@@ -682,4 +687,51 @@ export async function getStreams(
 
   inFlightStreams.set(cacheKey, request);
   return request;
+}
+
+export interface AddonHealth {
+  addon: StreamAddon;
+  ok: boolean;
+  detail: string;
+}
+
+/**
+ * Prueba el manifest de cada addon y confirma que anuncia el recurso stream.
+ * No pide fuentes de un título: mide si el addon está vivo y sirve para esto.
+ */
+export async function checkAddonsHealth(
+  addons: StreamAddon[] = getStreamAddons()
+): Promise<AddonHealth[]> {
+  return Promise.all(
+    addons.map(async (addon): Promise<AddonHealth> => {
+      const base = addon.baseUrl.replace(/\/+$/, '');
+      const manifestUrl = `${base}/manifest.json`;
+      try {
+        const response = await fetch(manifestUrl, {
+          headers: { Accept: 'application/json' },
+        });
+        if (!response.ok) {
+          return { addon, ok: false, detail: `HTTP ${response.status}` };
+        }
+        const raw = await response.text();
+        let manifest: { name?: string; resources?: unknown[] };
+        try {
+          manifest = JSON.parse(raw) as { name?: string; resources?: unknown[] };
+        } catch {
+          return { addon, ok: false, detail: 'respuesta no es JSON' };
+        }
+        const names = Array.isArray(manifest.resources)
+          ? manifest.resources.map((r) =>
+              typeof r === 'string' ? r : String((r as { name?: string })?.name ?? '')
+            )
+          : [];
+        if (!names.includes('stream')) {
+          return { addon, ok: false, detail: 'sin recurso stream' };
+        }
+        return { addon, ok: true, detail: manifest.name?.trim() || 'en línea' };
+      } catch {
+        return { addon, ok: false, detail: 'sin conexión o CORS' };
+      }
+    })
+  );
 }

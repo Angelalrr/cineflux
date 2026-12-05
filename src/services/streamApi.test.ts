@@ -10,6 +10,7 @@ import {
   BUILTIN_STREAM_ADDONS,
   dedupeStreams,
   normalizeAddonBaseUrl,
+  checkAddonsHealth,
   STREAM_BASE_URL,
 } from './streamApi.ts';
 
@@ -378,4 +379,75 @@ test('la lista de addons de fabrica trae mas de diez entradas sin repetir', () =
   // NoTorrent entrega archivo directo: va primero para que el reproductor
   // tenga un mp4/m3u8 antes de los indices de torrents.
   assert.equal(BUILTIN_STREAM_ADDONS[0].id, 'notorrent');
+});
+
+test('checkAddonsHealth distingue vivos, sin stream y caidos', async () => {
+  const originalFetch = globalThis.fetch;
+  const manifest = (resources: string[]) =>
+    new Response(JSON.stringify({ name: 'Demo', resources }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  globalThis.fetch = (async (input: any) => {
+    const url = String(input);
+    if (url.includes('vivo.test')) return manifest(['catalog', 'stream']);
+    if (url.includes('catalogo.test')) return manifest(['catalog']);
+    if (url.includes('caido.test')) return new Response('no', { status: 500 });
+    return new Response('<html>', { status: 200 });
+  }) as typeof fetch;
+
+  const addons = [
+    { id: 'vivo', label: 'Vivo', baseUrl: 'https://vivo.test', builtin: true },
+    { id: 'catalogo', label: 'Catálogo', baseUrl: 'https://catalogo.test', builtin: true },
+    { id: 'caido', label: 'Caído', baseUrl: 'https://caido.test', builtin: true },
+    { id: 'html', label: 'HTML', baseUrl: 'https://html.test', builtin: true },
+  ];
+
+  try {
+    const health = await checkAddonsHealth(addons);
+    const byId = Object.fromEntries(health.map((h) => [h.addon.id, h]));
+    assert.equal(byId.vivo.ok, true);
+    assert.equal(byId.catalogo.ok, false);
+    assert.match(byId.catalogo.detail, /stream/);
+    assert.equal(byId.caido.ok, false);
+    assert.match(byId.caido.detail, /500/);
+    assert.equal(byId.html.ok, false);
+    assert.match(byId.html.detail, /JSON/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('si un addon falla y no hay fuentes, el resultado no se cachea', async () => {
+  clearStreamCache();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async (input: any) => {
+    calls += 1;
+    const url = String(input);
+    if (url.includes('roto.test')) return new Response('boom', { status: 500 });
+    return new Response(JSON.stringify({ streams: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  const addons = [
+    { id: 'a', label: 'Roto', baseUrl: 'https://roto.test', builtin: true },
+    { id: 'b', label: 'Vacío', baseUrl: 'https://vacio.test', builtin: true },
+  ];
+
+  try {
+    const first = await getStreams('movie', 'tt1375666', undefined, undefined, { addons });
+    assert.equal(first.directStreams.length, 0);
+    assert.equal(calls, 2);
+    // Sin caché, el segundo intento vuelve a preguntar (2 addons otra vez).
+    const second = await getStreams('movie', 'tt1375666', undefined, undefined, { addons });
+    assert.equal(second.directStreams.length, 0);
+    assert.equal(calls, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearStreamCache();
+  }
 });
