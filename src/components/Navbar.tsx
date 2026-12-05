@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Bell,
+  Cast,
   ChevronDown,
   Lock,
   LogOut,
@@ -29,6 +30,8 @@ interface NavbarProps {
   onManageProfiles: () => void;
   onSignOut: () => void;
   onShufflePlay: () => void;
+  castDeviceName?: string | null;
+  onCastBadgeClick?: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string }> = [
@@ -36,7 +39,7 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string }> = [
   { id: 'series', label: 'Series' },
   { id: 'peliculas', label: 'Películas' },
   { id: 'novedades', label: 'Novedades populares' },
-  { id: 'mi-lista', label: 'Mi lista' },
+  { id: 'mi-lista', label: 'Mi CINEFLUX' },
 ];
 
 export function Navbar({
@@ -52,6 +55,8 @@ export function Navbar({
   onManageProfiles,
   onSignOut,
   onShufflePlay,
+  castDeviceName,
+  onCastBadgeClick,
 }: NavbarProps) {
   const [isScrolled, setIsScrolled] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -133,8 +138,10 @@ export function Navbar({
 
   return (
     <header
-      className={`fixed top-0 left-0 right-0 z-50 h-[68px] px-[4%] flex items-center justify-between transition-colors duration-300 ${
-        isScrolled ? 'bg-[#141414]' : 'bg-transparent'
+      className={`fixed top-0 left-0 right-0 z-50 h-[68px] px-[4%] flex items-center justify-between transition-all duration-300 ${
+        isScrolled
+          ? 'bg-[#141414]/85 backdrop-blur-md border-b border-white/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.65)]'
+          : 'bg-transparent border-b border-transparent'
       }`}
       style={
         isScrolled
@@ -147,18 +154,21 @@ export function Navbar({
     >
       {/* Left: Brand + Animated Nav Tabs */}
       <div className="flex items-center gap-6 lg:gap-10">
-        <button
+        <motion.button
           type="button"
+          whileHover={{ scale: 1.04 }}
+          whileTap={{ scale: 0.94 }}
+          transition={{ type: 'spring', stiffness: 420, damping: 28 }}
           onClick={() => {
             onSearchChange('');
             setSearchOpen(false);
             onSelectSection('inicio');
           }}
-          className="cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-sm shrink-0 transition-transform duration-150 active:scale-95"
+          className="cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-sm shrink-0"
           aria-label="CINEFLUX Inicio"
         >
           <CinefluxLogo className="h-[26px] md:h-[29px] w-auto" />
-        </button>
+        </motion.button>
 
         {/* Desktop Nav with layoutId active indicator */}
         <nav aria-label="Navegación principal" className="hidden md:flex items-center gap-5">
@@ -215,7 +225,7 @@ export function Navbar({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                className="absolute left-0 top-10 w-52 bg-[#141414]/95 border border-white/15 py-2 shadow-2xl"
+                className="absolute left-0 top-10 w-52 bg-[#141414]/95 backdrop-blur-md border border-white/15 py-2 shadow-[0_24px_60px_rgba(0,0,0,0.92)] rounded-[8px]"
               >
                 {NAV_ITEMS.map((item) => (
                   <button
@@ -329,16 +339,37 @@ export function Navbar({
         </div>
 
         {/* Single "Reproducir algo" Smart Shuffle CTA */}
-        <button
+        <motion.button
           type="button"
+          whileHover={{ scale: 1.04 }}
+          whileTap={{ scale: 0.94 }}
+          transition={{ type: 'spring', stiffness: 420, damping: 26 }}
           onClick={onShufflePlay}
           title="Reproducir algo elegido para ti"
           aria-label="Reproducir algo"
-          className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[4px] bg-white/10 hover:bg-white/20 border border-white/15 text-[12px] font-semibold text-white cursor-pointer transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95"
+          className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-white/10 hover:bg-white/20 ring-1 ring-white/15 hover:ring-white/30 text-[12px] font-semibold text-white cursor-pointer transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
         >
           <Shuffle className="w-3.5 h-3.5 text-[#E50914]" />
           <span className="hidden xl:inline">Reproducir algo</span>
-        </button>
+        </motion.button>
+
+        {/* Active Cast Session Pill-Free Indicator (visible only while casting to TV) */}
+        {castDeviceName && onCastBadgeClick && (
+          <motion.button
+            type="button"
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.94 }}
+            onClick={onCastBadgeClick}
+            aria-label={`Transmitiendo a ${castDeviceName}`}
+            title={`Controlar reproducción en ${castDeviceName}`}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/40 text-[12px] font-bold text-[#38BDF8] cursor-pointer transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          >
+            <Cast className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden lg:inline max-w-[130px] truncate">
+              {castDeviceName}
+            </span>
+          </motion.button>
+        )}
 
         {/* Colorful NIÑOS Badge when Kids Profile is Active */}
         {activeProfile.isKids && (
@@ -348,8 +379,11 @@ export function Navbar({
         )}
 
         {/* Notifications / Reminders Bell */}
-        <button
+        <motion.button
           type="button"
+          whileHover={{ scale: 1.08 }}
+          whileTap={{ scale: 0.9 }}
+          transition={{ type: 'spring', stiffness: 420, damping: 24 }}
           onClick={() => {
             onSearchChange('');
             setSearchOpen(false);
@@ -357,7 +391,7 @@ export function Navbar({
           }}
           aria-label="Novedades y recordatorios"
           title="Próximos estrenos y recordatorios"
-          className="relative hidden sm:inline-flex text-white hover:text-[#B3B3B3] cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-sm active:scale-90"
+          className="relative hidden sm:inline-flex text-white hover:text-[#B3B3B3] cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-sm"
         >
           <Bell className="w-[20px] h-[20px]" strokeWidth={2} />
           {remindersCount > 0 && (
@@ -365,7 +399,7 @@ export function Navbar({
               {remindersCount}
             </span>
           )}
-        </button>
+        </motion.button>
 
         {/* Profile Avatar + Hover/Click Dropdown */}
         <div
@@ -381,7 +415,7 @@ export function Navbar({
             aria-label={`Menú de perfil (${activeProfile.name})`}
             aria-expanded={profileMenuOpen}
           >
-            <div className="relative w-8 h-8 rounded-[4px] overflow-hidden bg-[#222222] shadow-sm">
+            <div className="relative w-8 h-8 rounded-[6px] overflow-hidden bg-[#222222] ring-1 ring-white/15 shadow-sm">
               <ProfileAvatarImg
                 src={activeProfile.avatarUrl}
                 name={activeProfile.name}
@@ -402,7 +436,7 @@ export function Navbar({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -6, scale: 0.96 }}
                 transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                className="absolute right-0 top-11 w-60 bg-black/95 border border-white/15 py-2.5 shadow-2xl text-[13px] rounded-[2px]"
+                className="absolute right-0 top-11 w-64 bg-[#141414]/95 backdrop-blur-md ring-1 ring-white/15 py-2.5 shadow-[0_24px_60px_rgba(0,0,0,0.92)] text-[13px] rounded-[8px]"
               >
                 {/* Quick Switch Other Profiles */}
                 {otherProfiles.length > 0 && (
@@ -463,7 +497,7 @@ export function Navbar({
                   }}
                   className="w-full px-3.5 py-2 flex items-center justify-between text-left text-[#E5E5E5] hover:text-white hover:underline cursor-pointer"
                 >
-                  <span>Mi lista ({activeProfile.name})</span>
+                  <span>Mi CINEFLUX ({activeProfile.name})</span>
                   <span className="text-xs text-[#808080] tabular-nums">
                     {myListCount}
                   </span>

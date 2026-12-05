@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Cast,
   Check,
   Copy,
   Download,
@@ -19,6 +20,7 @@ import {
   Server,
   Shuffle,
   SkipForward,
+  Tv,
   Volume1,
   Volume2,
   VolumeX,
@@ -55,6 +57,12 @@ import {
   setStoredWyzieApiKey,
   type WyzieSubtitleTrack,
 } from '../services/subtitlesApi';
+import {
+  extractDominantColor,
+  formatAmbientRgba,
+  getFallbackAmbientColor,
+  type AmbientRgb,
+} from '../utils/ambientColor';
 import { getMediaTitle } from '../utils/mediaHelpers';
 import {
   buildVlcUrl,
@@ -85,11 +93,17 @@ import {
   type WatchProgressItem,
 } from '../utils/watchProgressHelpers';
 import {
+  castService,
+  isRemoteHttpUrl,
+  type CastSessionSnapshot,
+} from '../services/castService';
+import {
   ControlTooltip,
   EpisodesListIcon,
   Forward10Icon,
   FullscreenIcon,
   NetflixAudioSubtitlesPopover,
+  NetflixCastPopover,
   NetflixEpisodesPopover,
   NetflixReportLocalPopover,
   NetflixSpeedPopover,
@@ -128,7 +142,7 @@ interface VideoPlayerModalProps {
   onWatchTrailer?: () => void;
 }
 
-type ActiveMenu = 'episodes' | 'audio' | 'speed' | 'report' | null;
+type ActiveMenu = 'episodes' | 'audio' | 'speed' | 'report' | 'cast' | null;
 
 export function VideoPlayerModal({
   target,
@@ -157,6 +171,33 @@ export function VideoPlayerModal({
     return cachedPath ? getImageUrl(cachedPath, 'w500') : null;
   });
   const [logoImgError, setLogoImgError] = useState(false);
+  const [isPauseLogoLoaded, setIsPauseLogoLoaded] = useState(false);
+  const pauseLogoRef = useRef<HTMLImageElement>(null);
+  const [ambientRgb, setAmbientRgb] = useState<AmbientRgb>(() =>
+    getFallbackAmbientColor(target.item.genre_ids)
+  );
+
+  useEffect(() => {
+    const fallback = getFallbackAmbientColor(target.item.genre_ids);
+    setAmbientRgb(fallback);
+    if (!previewThumbUrl) return;
+    let cancelled = false;
+    extractDominantColor(previewThumbUrl, target.item.genre_ids).then((rgb) => {
+      if (!cancelled) setAmbientRgb(rgb);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewThumbUrl, target.item.id]);
+
+  useEffect(() => {
+    const img = pauseLogoRef.current;
+    if (resolvedLogoUrl && img?.complete && img.naturalWidth > 0) {
+      setIsPauseLogoLoaded(true);
+    } else {
+      setIsPauseLogoLoaded(false);
+    }
+  }, [resolvedLogoUrl]);
 
   // Stream resolution & multi-format engine state
   const [fetchingStreams, setFetchingStreams] = useState(true);
@@ -266,6 +307,15 @@ export function VideoPlayerModal({
   const [seekRecoveryNonce, setSeekRecoveryNonce] = useState(0);
   const [addons, setAddons] = useState<StreamAddon[]>(() => getStreamAddons());
 
+  // Universal Cast (Google Cast / AirPlay / Remote Playback) State
+  const [castState, setCastState] = useState<CastSessionSnapshot>(() =>
+    castService.getSnapshot()
+  );
+  const [castNoticeMessage, setCastNoticeMessage] = useState<string | null>(null);
+  const wasCastConnectedRef = useRef(castState.isConnected);
+  const castLastTimeRef = useRef(0);
+  const castSaveAtRef = useRef(0);
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
@@ -358,6 +408,9 @@ export function VideoPlayerModal({
 
   const currentStream =
     streams.find((s) => s.id === activeAttempt?.streamId) ?? streams[0] ?? null;
+  const remoteStreamUrl = isRemoteHttpUrl(currentStream?.url)
+    ? currentStream!.url!
+    : null;
 
   const flushSaveProgress = useCallback(
     (overrideTime?: number, overrideDuration?: number) => {
@@ -505,6 +558,93 @@ export function VideoPlayerModal({
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
+
+  // Initialize & subscribe to Universal Cast service (bidirectional TV sync)
+  useEffect(() => {
+    const unsubscribe = castService.subscribe((nextSnap) => {
+      setCastState(nextSnap);
+    });
+    castService.detectCapabilities(videoRef.current);
+    void castService.ensureGoogleCastSdk().then(() => {
+      castService.detectCapabilities(videoRef.current);
+    });
+    return unsubscribe;
+  }, []);
+
+  // Pause local <video> while Cast is active, sync progress to profile, and resume locally on disconnect
+  useEffect(() => {
+    const video = videoRef.current;
+    if (castState.isConnected) {
+      wasCastConnectedRef.current = true;
+      if (video && !video.paused) {
+        video.pause();
+      }
+      if (Number.isFinite(castState.currentTime) && castState.currentTime >= 0) {
+        castLastTimeRef.current = castState.currentTime;
+        setCurrentTime(castState.currentTime);
+        latestPlaybackRef.current.currentTime = castState.currentTime;
+      }
+      if (Number.isFinite(castState.duration) && castState.duration > 0) {
+        setDuration(castState.duration);
+        latestPlaybackRef.current.duration = castState.duration;
+      }
+      setIsPlaying(!castState.isPaused);
+      setVolume(castState.volumeLevel);
+      setIsMuted(castState.isMuted);
+
+      const effectiveDur =
+        castState.duration > 0
+          ? castState.duration
+          : latestPlaybackRef.current.duration;
+      if (
+        !localFileInfo &&
+        effectiveDur > 0 &&
+        castState.currentTime >= 2 &&
+        Date.now() - castSaveAtRef.current >= 4000
+      ) {
+        castSaveAtRef.current = Date.now();
+        flushSaveProgress(castState.currentTime, effectiveDur);
+      }
+
+      // Sync episode queue jump initiated from TV remote / Google Home
+      if (
+        target.mediaType === 'series' &&
+        onTargetChange &&
+        typeof castState.activeQueueSeason === 'number' &&
+        typeof castState.activeQueueEpisode === 'number' &&
+        (castState.activeQueueSeason !== (target.season ?? 1) ||
+          castState.activeQueueEpisode !== (target.episode ?? 1))
+      ) {
+        onTargetChange({
+          item: target.item,
+          mediaType: 'series',
+          season: castState.activeQueueSeason,
+          episode: castState.activeQueueEpisode,
+          subtitle: `T${castState.activeQueueSeason}:E${castState.activeQueueEpisode}`,
+        });
+      }
+    } else if (wasCastConnectedRef.current) {
+      wasCastConnectedRef.current = false;
+      const resumePos = Math.max(0, castLastTimeRef.current);
+      if (video && resumePos > 0.5) {
+        if (video.readyState >= 1) {
+          video.currentTime = resumePos;
+          void video.play().catch(() => {});
+        } else {
+          pendingManualSeekRef.current = resumePos;
+        }
+      }
+    }
+  }, [
+    castState,
+    flushSaveProgress,
+    localFileInfo,
+    onTargetChange,
+    target.episode,
+    target.item,
+    target.mediaType,
+    target.season,
+  ]);
 
   const toggleFullscreen = useCallback(() => {
     const el = containerRef.current;
@@ -1181,7 +1321,9 @@ export function VideoPlayerModal({
       video.playbackRate = playbackRate;
       video.volume = volume;
       video.muted = isMuted;
-      void video.play().catch(() => {});
+      if (!castService.getSnapshot().isConnected) {
+        void video.play().catch(() => {});
+      }
     } else if (engine === 'hls') {
       if (Hls.isSupported()) {
         const hls = new Hls({
@@ -1601,6 +1743,18 @@ export function VideoPlayerModal({
 
   const togglePlayPause = useCallback(
     (showBurst = true) => {
+      if (castState.isConnected) {
+        castService.togglePlayPause();
+        if (showBurst) {
+          setCenterBurst({
+            id: Date.now(),
+            kind: castState.isPaused ? 'play' : 'pause',
+          });
+        }
+        resetActivityTimers();
+        return;
+      }
+
       const video = videoRef.current;
       if (!video || (!hasStartedRef.current && (allSourcesExhausted || fetchError))) {
         return;
@@ -1618,11 +1772,21 @@ export function VideoPlayerModal({
       }
       resetActivityTimers();
     },
-    [allSourcesExhausted, fetchError, resetActivityTimers]
+    [allSourcesExhausted, castState.isConnected, castState.isPaused, fetchError, resetActivityTimers]
   );
 
   const performSeek = useCallback(
     (requestedTime: number): number => {
+      if (castState.isConnected) {
+        const d = castState.duration > 0 ? castState.duration : duration;
+        const clamped = clampCommitSeekTime(requestedTime, d);
+        castService.seekTo(clamped);
+        castLastTimeRef.current = clamped;
+        setCurrentTime(clamped);
+        latestPlaybackRef.current.currentTime = clamped;
+        return clamped;
+      }
+
       const video = videoRef.current;
       if (!video) return 0;
       const d =
@@ -1731,6 +1895,8 @@ export function VideoPlayerModal({
     [
       activeAttempt?.engine,
       bufferedEnd,
+      castState.duration,
+      castState.isConnected,
       clearSeekWatchdog,
       duration,
       localFileInfo,
@@ -1743,17 +1909,23 @@ export function VideoPlayerModal({
   const seekBySeconds = useCallback(
     (delta: number) => {
       const video = videoRef.current;
-      if (!video) return;
-      const d =
-        Number.isFinite(video.duration) && video.duration > 0
-          ? video.duration
+      if (!video && !castState.isConnected) return;
+      const d = castState.isConnected
+        ? castState.duration > 0
+          ? castState.duration
+          : duration
+        : Number.isFinite(video?.duration) && (video?.duration ?? 0) > 0
+          ? video!.duration
           : duration;
+      const currentPos = castState.isConnected
+        ? castState.currentTime || latestPlaybackRef.current.currentTime || 0
+        : video?.currentTime || 0;
       const base =
         debounceSeekTargetRef.current !== null
           ? debounceSeekTargetRef.current
           : scrubTimeRef.current !== null
             ? scrubTimeRef.current
-            : video.currentTime || 0;
+            : currentPos;
 
       const nextTarget = clampCommitSeekTime(base + delta, d);
       debounceSeekTargetRef.current = nextTarget;
@@ -1785,7 +1957,14 @@ export function VideoPlayerModal({
         }
       }, 180);
     },
-    [duration, performSeek, resetActivityTimers]
+    [
+      castState.currentTime,
+      castState.duration,
+      castState.isConnected,
+      duration,
+      performSeek,
+      resetActivityTimers,
+    ]
   );
 
   useEffect(() => {
@@ -1800,7 +1979,221 @@ export function VideoPlayerModal({
     return () => window.clearTimeout(t);
   }, [seekBurst]);
 
-  // Keyboard shortcuts (Space/K, Left/J, Right/L, Up/Down, M, F, Esc)
+  // Next episode navigation & countdown (clean separation so App never updates mid-render)
+  const handlePlayNextEpisode = useCallback(() => {
+    if (castState.isConnected && castService.queueNext()) {
+      resetActivityTimers();
+      return;
+    }
+    if (!nextEpisodeInfo || !onTargetChange) return;
+    const d = latestPlaybackRef.current.duration || duration || 1800;
+    flushSaveProgress(d, d);
+    onTargetChange({
+      item: target.item,
+      mediaType: 'series',
+      season: nextEpisodeInfo.season,
+      episode: nextEpisodeInfo.episode,
+      subtitle: `T${nextEpisodeInfo.season}:E${nextEpisodeInfo.episode} - ${nextEpisodeInfo.name}`,
+    });
+  }, [
+    castState.isConnected,
+    duration,
+    flushSaveProgress,
+    nextEpisodeInfo,
+    onTargetChange,
+    resetActivityTimers,
+    target.item,
+  ]);
+
+  // Trigger Universal Cast flow (never passes blob: URLs)
+  const handleCastButtonClick = useCallback(async () => {
+    if (castState.isConnected) {
+      setActiveMenu((m) => (m === 'cast' ? null : 'cast'));
+      return;
+    }
+
+    if (localFileInfo) {
+      setCastNoticeMessage(
+        'Estás reproduciendo un archivo local. Elige una fuente en línea desde Audio y Subtítulos para transmitirlo a tu TV.'
+      );
+      setActiveMenu('cast');
+      return;
+    }
+
+    if (!remoteStreamUrl) {
+      setCastNoticeMessage(
+        'Aún no hay una fuente de red disponible para enviar al televisor. Para transmitir por Google Cast, abre CINEFLUX en Chrome o Edge bajo http://localhost o https:// en el mismo Wi-Fi de tu TV.'
+      );
+      setActiveMenu('cast');
+      return;
+    }
+
+    const pos =
+      latestPlaybackRef.current.currentTime ||
+      videoRef.current?.currentTime ||
+      currentTime ||
+      0;
+
+    const result = await castService.startCasting({
+      target,
+      remoteStreamUrl,
+      isHls: currentStream?.isHls,
+      server: currentStream?.server,
+      currentTime: pos,
+      episodeName: currentEpisodeName,
+      imdbId: resolvedImdbId,
+      videoElement: videoRef.current,
+      onBeforeNativeRemotePrompt: async () => {
+        // Guarantee <video> uses real remote HTTP URL before AirPlay / RemotePlayback prompt
+        const video = videoRef.current;
+        if (video && remoteStreamUrl && video.src.startsWith('blob:')) {
+          const wasPlayingNow = !video.paused && !video.ended;
+          const resumeTime = video.currentTime || pos;
+          pendingManualSeekRef.current = resumeTime > 0.5 ? resumeTime : null;
+          activeSourceUrlRef.current = remoteStreamUrl;
+          video.src = remoteStreamUrl;
+          video.load();
+          if (wasPlayingNow) {
+            void video.play().catch(() => {});
+          }
+        }
+      },
+    });
+
+    if (result.ok) {
+      setActiveMenu(null);
+      setCastNoticeMessage(null);
+      showToastMessage(
+        `Transmitiendo en ${result.deviceName || 'pantalla externa'}`,
+        3200
+      );
+    } else if (result.reason === 'unsupported' || result.reason === 'no-remote-url') {
+      setCastNoticeMessage(result.message);
+      setActiveMenu('cast');
+    } else if (result.reason === 'error') {
+      setCastNoticeMessage(result.message);
+      setActiveMenu('cast');
+    }
+  }, [
+    castState.isConnected,
+    currentEpisodeName,
+    currentStream?.isHls,
+    currentStream?.server,
+    currentTime,
+    localFileInfo,
+    remoteStreamUrl,
+    resolvedImdbId,
+    showToastMessage,
+    target,
+  ]);
+
+  // Register MediaSession API metadata & TV/Bluetooth/Media-key controls
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
+      return;
+    }
+
+    const ms = navigator.mediaSession;
+    const epSubtitle =
+      target.mediaType === 'series'
+        ? `T${target.season ?? 1}:E${target.episode ?? 1}${currentEpisodeName ? ` · ${currentEpisodeName}` : ''}`
+        : 'CINEFLUX';
+
+    if (typeof window !== 'undefined' && typeof window.MediaMetadata === 'function') {
+      const art = backdropUrl
+        ? [
+            {
+              src: backdropUrl,
+              sizes: '1280x720',
+              type: 'image/jpeg',
+            },
+          ]
+        : [];
+      ms.metadata = new window.MediaMetadata({
+        title,
+        artist: epSubtitle,
+        album: 'CINEFLUX',
+        artwork: art,
+      });
+    }
+
+    const safeSetHandler = (
+      action: MediaSessionAction,
+      handler: MediaSessionActionHandler | null
+    ) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // Unsupported MediaSession action in browser
+      }
+    };
+
+    safeSetHandler('play', () => {
+      if (castState.isConnected) {
+        if (castState.isPaused) castService.togglePlayPause();
+      } else {
+        void videoRef.current?.play().catch(() => {});
+      }
+    });
+    safeSetHandler('pause', () => {
+      if (castState.isConnected) {
+        if (!castState.isPaused) castService.togglePlayPause();
+      } else {
+        videoRef.current?.pause();
+      }
+    });
+    safeSetHandler('seekbackward', (details) => {
+      const offset = details.seekOffset ?? 10;
+      seekBySeconds(-Math.abs(offset));
+    });
+    safeSetHandler('seekforward', (details) => {
+      const offset = details.seekOffset ?? 10;
+      seekBySeconds(Math.abs(offset));
+    });
+    safeSetHandler('seekto', (details) => {
+      if (typeof details.seekTime === 'number') {
+        performSeek(details.seekTime);
+      }
+    });
+    safeSetHandler('nexttrack', () => {
+      if (target.mediaType === 'series') {
+        handlePlayNextEpisode();
+      } else if (onShuffleNext) {
+        onShuffleNext();
+      }
+    });
+    safeSetHandler('previoustrack', () => {
+      if (castState.isConnected && castService.queuePrev()) {
+        return;
+      }
+      performSeek(0);
+    });
+
+    return () => {
+      safeSetHandler('play', null);
+      safeSetHandler('pause', null);
+      safeSetHandler('seekbackward', null);
+      safeSetHandler('seekforward', null);
+      safeSetHandler('seekto', null);
+      safeSetHandler('nexttrack', null);
+      safeSetHandler('previoustrack', null);
+    };
+  }, [
+    backdropUrl,
+    castState.isConnected,
+    castState.isPaused,
+    currentEpisodeName,
+    handlePlayNextEpisode,
+    onShuffleNext,
+    performSeek,
+    seekBySeconds,
+    target.episode,
+    target.mediaType,
+    target.season,
+    title,
+  ]);
+
+  // Keyboard & Smart TV Remote shortcuts (Space/K, Left/J, Right/L, Up/Down, M, F, Esc + TV Media* keys)
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       const targetEl = e.target as HTMLElement | null;
@@ -1828,34 +2221,58 @@ export function VideoPlayerModal({
       }
 
       const key = e.key.toLowerCase();
-      if (e.code === 'Space' || key === 'k') {
-        e.preventDefault();
-        if (document.activeElement instanceof HTMLButtonElement) {
+      if (
+        e.code === 'Space' ||
+        key === 'k' ||
+        e.key === 'MediaPlayPause' ||
+        e.key === 'MediaPlay' ||
+        e.key === 'MediaPause'
+      ) {
+        // Keep Enter / Space functional for focused HUD buttons if focus is inside HUD
+        if (e.code === 'Space' && document.activeElement instanceof HTMLButtonElement) {
           document.activeElement.blur();
         }
+        e.preventDefault();
         togglePlayPause(true);
-      } else if (e.key === 'ArrowLeft' || key === 'j') {
+      } else if (e.key === 'ArrowLeft' || key === 'j' || e.key === 'MediaRewind') {
         e.preventDefault();
         seekBySeconds(-10);
-      } else if (e.key === 'ArrowRight' || key === 'l') {
+      } else if (e.key === 'ArrowRight' || key === 'l' || e.key === 'MediaFastForward') {
         e.preventDefault();
         seekBySeconds(10);
+      } else if (e.key === 'MediaTrackNext') {
+        e.preventDefault();
+        handlePlayNextEpisode();
+      } else if (e.key === 'MediaTrackPrevious') {
+        e.preventDefault();
+        if (!castState.isConnected || !castService.queuePrev()) {
+          performSeek(0);
+        }
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setIsMuted(false);
-        setVolume((v) => Math.min(1, Math.round((v + 0.1) * 10) / 10));
+        setVolume((v) => {
+          const next = Math.min(1, Math.round((v + 0.1) * 10) / 10);
+          if (castState.isConnected) castService.setVolume(next);
+          return next;
+        });
         resetActivityTimers();
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         setVolume((v) => {
           const nv = Math.max(0, Math.round((v - 0.1) * 10) / 10);
           if (nv === 0) setIsMuted(true);
+          if (castState.isConnected) castService.setVolume(nv);
           return nv;
         });
         resetActivityTimers();
       } else if (key === 'm') {
         e.preventDefault();
-        setIsMuted((m) => !m);
+        if (castState.isConnected) {
+          castService.toggleMute();
+        } else {
+          setIsMuted((m) => !m);
+        }
         resetActivityTimers();
       } else if (key === 'f') {
         e.preventDefault();
@@ -1868,8 +2285,11 @@ export function VideoPlayerModal({
   }, [
     activeMenu,
     allSourcesExhausted,
+    castState.isConnected,
     fetchError,
     handleCloseWithSave,
+    handlePlayNextEpisode,
+    performSeek,
     resetActivityTimers,
     seekBySeconds,
     toggleFullscreen,
@@ -1925,15 +2345,21 @@ export function VideoPlayerModal({
     resetActivityTimers,
   ]);
 
-  const updateVolumeFromClientY = useCallback((clientY: number) => {
-    const track = volumeTrackRef.current;
-    if (!track) return;
-    const rect = track.getBoundingClientRect();
-    if (rect.height <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (rect.bottom - clientY) / rect.height));
-    setVolume(ratio);
-    setIsMuted(ratio === 0);
-  }, []);
+  const updateVolumeFromClientY = useCallback(
+    (clientY: number) => {
+      const track = volumeTrackRef.current;
+      if (!track) return;
+      const rect = track.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const ratio = Math.max(0, Math.min(1, (rect.bottom - clientY) / rect.height));
+      setVolume(ratio);
+      setIsMuted(ratio === 0);
+      if (castState.isConnected) {
+        castService.setVolume(ratio);
+      }
+    },
+    [castState.isConnected]
+  );
 
   useEffect(() => {
     if (!isDraggingVolume) return;
@@ -1955,20 +2381,6 @@ export function VideoPlayerModal({
       window.removeEventListener('pointercancel', onUp);
     };
   }, [isDraggingVolume, resetActivityTimers, updateVolumeFromClientY]);
-
-  // Next episode navigation & countdown (clean separation so App never updates mid-render)
-  const handlePlayNextEpisode = useCallback(() => {
-    if (!nextEpisodeInfo || !onTargetChange) return;
-    const d = latestPlaybackRef.current.duration || duration || 1800;
-    flushSaveProgress(d, d);
-    onTargetChange({
-      item: target.item,
-      mediaType: 'series',
-      season: nextEpisodeInfo.season,
-      episode: nextEpisodeInfo.episode,
-      subtitle: `T${nextEpisodeInfo.season}:E${nextEpisodeInfo.episode} - ${nextEpisodeInfo.name}`,
-    });
-  }, [duration, flushSaveProgress, nextEpisodeInfo, onTargetChange, target.item]);
 
   const displayedTime = scrubTime ?? currentTime;
 
@@ -2043,7 +2455,10 @@ export function VideoPlayerModal({
   };
 
   const handleSelectManualSource = (stream: ParsedStream) => {
-    const currentPos = videoRef.current?.currentTime || currentTime;
+    const currentPos =
+      castState.isConnected
+        ? castState.currentTime
+        : videoRef.current?.currentTime || currentTime;
     pendingManualSeekRef.current = currentPos > 1 ? currentPos : null;
     playedEngineKeyRef.current = null;
     hasStartedRef.current = false;
@@ -2067,6 +2482,26 @@ export function VideoPlayerModal({
     exhaustedStreamIdsRef.current = new Set();
     setIsSwappingSource(true);
     setActiveAttempt({ streamId: stream.id, engine: 'native' });
+
+    if (castState.isConnected && isRemoteHttpUrl(stream.url)) {
+      void castService
+        .swapStreamOnActiveCast({
+          target,
+          remoteStreamUrl: stream.url,
+          isHls: stream.isHls,
+          server: stream.server,
+          currentTime: currentPos,
+          episodeName: currentEpisodeName,
+        })
+        .then((ok) => {
+          if (ok) {
+            showToastMessage(
+              `Fuente cambiada en TV: ${stream.server} (${stream.resolution})`,
+              2600
+            );
+          }
+        });
+    }
   };
 
   const handleDownloadSource = () => {
@@ -2216,6 +2651,7 @@ export function VideoPlayerModal({
   const bufferedRatio = duration > 0 ? Math.min(1, bufferedEnd / duration) : 0;
   const effectiveBufferedRatio = Math.max(bufferedRatio, blobCachePercent / 100);
   const hideHud =
+    !castState.isConnected &&
     isPlaying &&
     !controlsVisible &&
     !isHoveringHud &&
@@ -2290,10 +2726,33 @@ export function VideoPlayerModal({
         className="hidden"
       />
 
-      {/* Underlying HTML5 Video Element (NO native controls, NO crossOrigin, NO forced type) */}
+      {/* Subtle Safe Ambilight Glow Along Outer Letterbox Edges (never touches <video>) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 left-0 w-44 blur-[90px] opacity-25 z-[1]"
+        style={{
+          background: `radial-gradient(circle at 0% 50%, ${formatAmbientRgba(
+            ambientRgb,
+            0.9
+          )}, transparent 75%)`,
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 right-0 w-44 blur-[90px] opacity-25 z-[1]"
+        style={{
+          background: `radial-gradient(circle at 100% 50%, ${formatAmbientRgba(
+            ambientRgb,
+            0.9
+          )}, transparent 75%)`,
+        }}
+      />
+
+      {/* Underlying HTML5 Video Element (NO native controls, NO crossOrigin, NO forced type; x-webkit-airplay enabled) */}
       <video
         ref={videoRef}
         playsInline
+        x-webkit-airplay="allow"
         poster={backdropUrl ?? undefined}
         onClick={(e) => {
           e.stopPropagation();
@@ -2592,9 +3051,101 @@ export function VideoPlayerModal({
         </div>
       )}
 
+      {/* Active TV Cast Status Screen ("Transmitiendo a {deviceName}") */}
+      <AnimatePresence>
+        {castState.isConnected && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.35 }}
+            onClick={() => togglePlayPause(true)}
+            className="absolute inset-0 z-15 bg-black flex items-center px-[7%] pointer-events-auto cursor-pointer overflow-hidden"
+          >
+            {backdropUrl && (
+              <img
+                src={backdropUrl}
+                alt={title}
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover opacity-35 blur-[10px] scale-105 pointer-events-none"
+              />
+            )}
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-r from-black/92 via-black/70 to-black/55 pointer-events-none"
+            />
+            <div className="relative z-10 max-w-2xl space-y-4">
+              <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-[4px] bg-[#38BDF8]/15 border border-[#38BDF8]/40 text-[#38BDF8] text-xs font-bold uppercase tracking-wider">
+                <Tv className="w-4 h-4" />
+                <span>
+                  Transmitiendo a {castState.deviceName || 'Televisor'}
+                </span>
+              </div>
+
+              <div className="min-h-[85px] md:min-h-[120px] flex items-end">
+                {resolvedLogoUrl && !logoImgError ? (
+                  <img
+                    src={resolvedLogoUrl}
+                    alt={title}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={() => setLogoImgError(true)}
+                    className="max-h-[100px] md:max-h-[140px] max-w-[300px] md:max-w-[440px] w-auto object-contain object-left drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)]"
+                  />
+                ) : (
+                  <h2 className="text-3xl sm:text-5xl font-extrabold text-white leading-tight drop-shadow-lg">
+                    {title}
+                  </h2>
+                )}
+              </div>
+
+              {pauseEpisodeHeading && (
+                <p className="text-lg sm:text-xl font-bold text-white/95">
+                  {pauseEpisodeHeading}
+                </p>
+              )}
+
+              <p className="text-sm text-[#CCCCCC]">
+                {castState.isPaused
+                  ? 'En pausa en el televisor · Usa los controles aquí o el control de tu TV.'
+                  : 'Reproduciendo en el televisor · Puedes pausar, adelantar, ajustar volumen o cambiar fuente desde aquí.'}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveMenu('audio');
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-[4px] bg-white/12 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold cursor-pointer focus-visible:ring-2 focus-visible:ring-white focus:outline-none transition-colors"
+                >
+                  <SubtitlesAudioIcon />
+                  <span>Cambiar fuente / audio</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const pos = castService.disconnect();
+                    showToastMessage(
+                      `Reproducción retomada aquí (${formatHhMmSs(pos)})`,
+                      2800
+                    );
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-[4px] bg-[#E50914] hover:bg-[#B20710] text-white text-xs font-bold cursor-pointer focus-visible:ring-2 focus-visible:ring-white focus:outline-none transition-colors"
+                >
+                  <span>Volver a ver aquí</span>
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Netflix Pause Idle Screen ("Estás viendo...") after 3.5s paused */}
       <AnimatePresence>
-        {pausedIdle && !isPlaying && hasPlayableStream && !activeMenu && (
+        {pausedIdle && !isPlaying && hasPlayableStream && !activeMenu && !castState.isConnected && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -2607,20 +3158,32 @@ export function VideoPlayerModal({
               <p className="text-lg md:text-xl font-medium text-[#B3B3B3] mb-3">
                 Estás viendo
               </p>
-              {resolvedLogoUrl && !logoImgError ? (
-                <img
-                  src={resolvedLogoUrl}
-                  alt={title}
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  onError={() => setLogoImgError(true)}
-                  className="max-h-[110px] md:max-h-[150px] max-w-[320px] md:max-w-[460px] w-auto object-contain object-left mb-4 drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)]"
-                />
-              ) : (
-                <h2 className="text-3xl sm:text-5xl font-extrabold text-white leading-tight drop-shadow-lg mb-4">
-                  {title}
-                </h2>
-              )}
+              <div className="min-h-[85px] md:min-h-[120px] flex items-end mb-4">
+                {resolvedLogoUrl && !logoImgError ? (
+                  <motion.img
+                    ref={pauseLogoRef}
+                    key={resolvedLogoUrl}
+                    src={resolvedLogoUrl}
+                    alt={title}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    initial={{ opacity: 0, scale: 0.9, y: 14, filter: 'blur(10px)' }}
+                    animate={
+                      isPauseLogoLoaded
+                        ? { opacity: 1, scale: 1, y: 0, filter: 'blur(0px)' }
+                        : { opacity: 0, scale: 0.9, y: 14, filter: 'blur(10px)' }
+                    }
+                    transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+                    onLoad={() => setIsPauseLogoLoaded(true)}
+                    onError={() => setLogoImgError(true)}
+                    className="max-h-[110px] md:max-h-[150px] max-w-[320px] md:max-w-[460px] w-auto object-contain object-left drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)] will-change-[transform,opacity,filter]"
+                  />
+                ) : (
+                  <h2 className="text-3xl sm:text-5xl font-extrabold text-white leading-tight drop-shadow-lg">
+                    {title}
+                  </h2>
+                )}
+              </div>
               {pauseEpisodeHeading && (
                 <p className="text-lg sm:text-xl font-bold text-white/95 mb-2">
                   {pauseEpisodeHeading}
@@ -2844,7 +3407,7 @@ export function VideoPlayerModal({
           )}
         </div>
 
-        {/* Discreet Top-Right Local File Badge, Buffer Download & Flag/Local Menu (Source selection lives ONLY in Audio y Subtítulos) */}
+        {/* Discreet Top-Right Local File Badge, Cast, Buffer Download & Flag/Local Menu */}
         <div className="relative flex items-center gap-2.5">
           {localFileInfo && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[4px] bg-black/50 border border-white/15 text-[11px] font-semibold text-[#D4D4D4] max-w-[200px] truncate">
@@ -2853,6 +3416,80 @@ export function VideoPlayerModal({
             </span>
           )}
           {resolvedImdbId && <span className="sr-only">{resolvedImdbId}</span>}
+
+          {castState.isConnected && (
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-[#38BDF8]/15 border border-[#38BDF8]/40 text-[11px] font-bold text-[#38BDF8] max-w-[190px] truncate">
+              <Tv className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {castState.deviceName || 'TV conectada'}
+              </span>
+            </span>
+          )}
+
+          {/* Universal Cast Button (Google Cast / AirPlay / Remote Playback) */}
+          <div className="relative">
+            <ControlTooltip
+              label={
+                castState.isConnected
+                  ? `Transmitiendo a ${castState.deviceName || 'TV'}`
+                  : 'Transmitir a pantalla'
+              }
+              position="bottom"
+              disabled={activeMenu !== null}
+            >
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleCastButtonClick();
+                }}
+                aria-label="Transmitir a pantalla"
+                aria-expanded={activeMenu === 'cast'}
+                className={`p-2 rounded-[4px] hover:bg-white/10 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                  castState.isConnected
+                    ? 'text-[#38BDF8] bg-[#38BDF8]/15 ring-1 ring-[#38BDF8]/40'
+                    : activeMenu === 'cast'
+                      ? 'text-[#E50914] bg-white/10'
+                      : 'text-[#D4D4D4] hover:text-white'
+                }`}
+              >
+                <Cast className="w-5 h-5" />
+              </button>
+            </ControlTooltip>
+
+            <AnimatePresence>
+              {activeMenu === 'cast' && (
+                <NetflixCastPopover
+                  isConnected={castState.isConnected}
+                  deviceName={castState.deviceName}
+                  noticeMessage={castNoticeMessage}
+                  remoteStreamUrl={remoteStreamUrl}
+                  currentServerLabel={
+                    currentStream
+                      ? `${currentStream.server} (${currentStream.resolution})`
+                      : null
+                  }
+                  onRetryCast={() => {
+                    setActiveMenu(null);
+                    void handleCastButtonClick();
+                  }}
+                  onOpenSources={() => setActiveMenu('audio')}
+                  onDisconnectCast={() => {
+                    const pos = castService.disconnect();
+                    setActiveMenu(null);
+                    showToastMessage(
+                      `Transmisión detenida (${formatHhMmSs(pos)})`,
+                      2600
+                    );
+                  }}
+                  onCopyDirectUrl={() => {
+                    if (remoteStreamUrl) void handleCopyUrl(remoteStreamUrl);
+                  }}
+                  copiedDirectUrl={copiedUrl}
+                />
+              )}
+            </AnimatePresence>
+          </div>
 
           {currentStream?.url && !localFileInfo && (
             <ControlTooltip
@@ -2873,7 +3510,7 @@ export function VideoPlayerModal({
                   handleDownloadSource();
                 }}
                 aria-label="Descargar fuente"
-                className="relative p-2 rounded-[4px] text-[#D4D4D4] hover:text-white hover:bg-white/10 transition-colors cursor-pointer focus:outline-none inline-flex items-center gap-1"
+                className="relative p-2 rounded-[4px] text-[#D4D4D4] hover:text-white hover:bg-white/10 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white inline-flex items-center gap-1"
               >
                 <Download className="w-5 h-5" />
                 {blobUrl ? (
@@ -2904,7 +3541,7 @@ export function VideoPlayerModal({
                 }}
                 aria-label="Opciones y archivo local"
                 aria-expanded={activeMenu === 'report'}
-                className={`p-2 rounded-[4px] hover:bg-white/10 transition-colors cursor-pointer focus:outline-none ${
+                className={`p-2 rounded-[4px] hover:bg-white/10 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
                   activeMenu === 'report'
                     ? 'text-white bg-white/10'
                     : 'text-[#D4D4D4] hover:text-white'
@@ -3120,7 +3757,7 @@ export function VideoPlayerModal({
                   type="button"
                   onClick={() => togglePlayPause(false)}
                   aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
-                  className="p-1.5 text-white hover:scale-125 transition-transform cursor-pointer focus:outline-none shrink-0"
+                  className="p-1.5 text-white hover:scale-125 transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-[4px] shrink-0"
                 >
                   {isPlaying ? (
                     <Pause className="w-7 h-7 sm:w-8 sm:h-8 fill-white text-white" />
@@ -3135,7 +3772,7 @@ export function VideoPlayerModal({
                   type="button"
                   onClick={() => seekBySeconds(-10)}
                   aria-label="Retroceder 10 segundos"
-                  className="p-1.5 text-white hover:scale-125 transition-transform cursor-pointer focus:outline-none shrink-0"
+                  className="p-1.5 text-white hover:scale-125 transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-[4px] shrink-0"
                 >
                   <Rewind10Icon rotated={rewindRotating} />
                 </button>
@@ -3146,7 +3783,7 @@ export function VideoPlayerModal({
                   type="button"
                   onClick={() => seekBySeconds(10)}
                   aria-label="Adelantar 10 segundos"
-                  className="p-1.5 text-white hover:scale-125 transition-transform cursor-pointer focus:outline-none shrink-0"
+                  className="p-1.5 text-white hover:scale-125 transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-[4px] shrink-0"
                 >
                   <Forward10Icon rotated={forwardRotating} />
                 </button>
@@ -3171,7 +3808,9 @@ export function VideoPlayerModal({
                   <button
                     type="button"
                     onClick={() => {
-                      if (isMuted || volume === 0) {
+                      if (castState.isConnected) {
+                        castService.toggleMute();
+                      } else if (isMuted || volume === 0) {
                         setIsMuted(false);
                         if (volume === 0) setVolume(0.8);
                       } else {
@@ -3180,7 +3819,7 @@ export function VideoPlayerModal({
                       resetActivityTimers();
                     }}
                     aria-label="Volumen"
-                    className="p-1.5 text-white hover:scale-125 transition-transform cursor-pointer focus:outline-none"
+                    className="p-1.5 text-white hover:scale-125 transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-[4px]"
                   >
                     {isMuted || volume === 0 ? (
                       <VolumeX className="w-7 h-7 sm:w-8 sm:h-8" />
@@ -3257,7 +3896,7 @@ export function VideoPlayerModal({
                     type="button"
                     onClick={handlePlayNextEpisode}
                     aria-label="Siguiente episodio"
-                    className="p-1.5 text-white hover:scale-125 transition-transform cursor-pointer focus:outline-none"
+                    className="p-1.5 text-white hover:scale-125 transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-[4px]"
                   >
                     <NextEpisodeIcon />
                   </button>
@@ -3308,7 +3947,7 @@ export function VideoPlayerModal({
                     }
                     aria-label="Episodios"
                     aria-expanded={activeMenu === 'episodes'}
-                    className={`p-1.5 hover:scale-125 transition-transform cursor-pointer focus:outline-none ${
+                    className={`p-1.5 hover:scale-125 transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-[4px] ${
                       activeMenu === 'episodes' ? 'text-[#E50914]' : 'text-white'
                     }`}
                   >
@@ -3329,7 +3968,7 @@ export function VideoPlayerModal({
                   }
                   aria-label="Audio y subtítulos"
                   aria-expanded={activeMenu === 'audio'}
-                  className={`p-1.5 hover:scale-125 transition-transform cursor-pointer focus:outline-none ${
+                  className={`p-1.5 hover:scale-125 transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-[4px] ${
                     activeMenu === 'audio' ? 'text-[#E50914]' : 'text-white'
                   }`}
                 >
@@ -3349,7 +3988,7 @@ export function VideoPlayerModal({
                   }
                   aria-label="Velocidad de reproducción"
                   aria-expanded={activeMenu === 'speed'}
-                  className={`p-1.5 hover:scale-125 transition-transform cursor-pointer focus:outline-none ${
+                  className={`p-1.5 hover:scale-125 transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-[4px] ${
                     activeMenu === 'speed' ? 'text-[#E50914]' : 'text-white'
                   }`}
                 >
@@ -3370,7 +4009,7 @@ export function VideoPlayerModal({
                   type="button"
                   onClick={toggleFullscreen}
                   aria-label="Pantalla completa"
-                  className="p-1.5 group/fs text-white hover:scale-110 transition-transform cursor-pointer focus:outline-none"
+                  className="p-1.5 group/fs text-white hover:scale-110 transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-[4px]"
                 >
                   <FullscreenIcon isFullscreen={isFullscreen} />
                 </button>

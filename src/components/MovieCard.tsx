@@ -16,6 +16,10 @@ import {
   prefetchMediaBundle,
 } from '../services/tmdb';
 import {
+  getCardEditorialBadge,
+  getTop10CardHeightPx,
+} from '../utils/cardBadges';
+import {
   computeMatchScore,
   getAgeRating,
   getMediaTitle,
@@ -81,6 +85,8 @@ function MovieCardBase({
   const matchScore = computeMatchScore(item.vote_average, item.id);
   const ageRating = getAgeRating(item);
   const genres = resolveGenreNames(item, genreMap, undefined, 3);
+  const editorialBadge =
+    variant === 'continue' ? null : getCardEditorialBadge(item);
   const progress = progressItem ? progressItem.progressPercent : 0;
   const remainingLabel = progressItem
     ? formatRemainingMinutes(progressItem.currentTime, progressItem.duration)
@@ -179,10 +185,15 @@ function MovieCardBase({
 
   const widthClass =
     variant === 'top10'
-      ? 'w-[220px] sm:w-[245px] md:w-[265px]'
+      ? 'w-[225px] sm:w-[250px] md:w-[272px]'
       : variant === 'netflix-original'
         ? 'w-[155px] sm:w-[175px] md:w-[196px]'
         : 'w-[215px] sm:w-[235px] md:w-[260px]';
+
+  const top10DesktopHeight =
+    variant === 'top10' && rank !== undefined
+      ? getTop10CardHeightPx(rank, true)
+      : 220;
 
   return (
     <div
@@ -197,12 +208,17 @@ function MovieCardBase({
       {variant === 'top10' && rank !== undefined ? (
         <div
           onClick={() => onMoreInfo(item)}
-          className="flex items-end h-[170px] sm:h-[188px] md:h-[205px] cursor-pointer group"
+          className="flex items-end h-[220px] cursor-pointer group"
         >
           <div className="w-[46%] h-full flex items-end justify-end -mr-3.5 z-0">
             <Top10NumberSvg rank={rank} />
           </div>
-          <div className="relative w-[58%] h-full rounded-[4px] overflow-hidden bg-[#222222] z-10 shadow-md">
+          <div
+            style={{ height: `${top10DesktopHeight}px` }}
+            className={`relative w-[58%] rounded-[8px] overflow-hidden bg-[#222222] ring-1 ring-white/10 group-hover:ring-white/25 z-10 shadow-[0_14px_32px_rgba(0,0,0,0.8)] transition-all duration-300 ${
+              !imgLoaded && !imgError && primaryImageUrl ? 'netflix-shimmer' : ''
+            }`}
+          >
             {primaryImageUrl && !imgError ? (
               <img
                 ref={baseImgRef}
@@ -213,8 +229,10 @@ function MovieCardBase({
                 referrerPolicy="no-referrer"
                 onLoad={() => setImgLoaded(true)}
                 onError={() => setImgError(true)}
-                className={`w-full h-full object-cover transition-opacity duration-300 ${
-                  imgLoaded ? 'opacity-100' : 'opacity-0'
+                className={`w-full h-full object-cover transition-all duration-500 ease-out ${
+                  imgLoaded
+                    ? 'blur-0 scale-100 opacity-100'
+                    : 'blur-[6px] scale-[1.03] opacity-0'
                 }`}
               />
             ) : (
@@ -224,12 +242,23 @@ function MovieCardBase({
                 </span>
               </div>
             )}
+
+            {/* Folded Red TOP 10 Corner Ribbon */}
+            <div
+              aria-hidden="true"
+              className="absolute top-0 right-0 bg-[#E50914] text-white px-1.5 py-1 rounded-bl-[6px] shadow-[0_4px_12px_rgba(0,0,0,0.75)] flex flex-col items-center leading-none"
+            >
+              <span className="text-[7px] font-black tracking-wider">TOP</span>
+              <span className="text-[11px] font-black tabular-nums -mt-0.5">
+                10
+              </span>
+            </div>
           </div>
         </div>
       ) : (
         <div
           onClick={() => onMoreInfo(item)}
-          className={`relative w-full overflow-hidden rounded-[4px] bg-[#222222] cursor-pointer group ${
+          className={`relative w-full overflow-hidden rounded-[8px] bg-[#222222] ring-1 ring-white/10 group-hover:ring-white/25 shadow-[0_10px_28px_rgba(0,0,0,0.55)] cursor-pointer group transition-shadow duration-300 ${
             variant === 'netflix-original' ? 'aspect-[2/3]' : 'aspect-video'
           } ${!imgLoaded && !imgError && primaryImageUrl ? 'netflix-shimmer' : ''}`}
         >
@@ -243,8 +272,10 @@ function MovieCardBase({
               referrerPolicy="no-referrer"
               onLoad={() => setImgLoaded(true)}
               onError={() => setImgError(true)}
-              className={`w-full h-full object-cover transition-opacity duration-300 ${
-                imgLoaded ? 'opacity-100' : 'opacity-0'
+              className={`w-full h-full object-cover transition-all duration-500 ease-out ${
+                imgLoaded
+                  ? 'blur-0 scale-100 opacity-100'
+                  : 'blur-[6px] scale-[1.03] opacity-0'
               }`}
             />
           ) : (
@@ -262,13 +293,28 @@ function MovieCardBase({
             </div>
           )}
 
+          {/* Clean Rectangular Zero-Emoji Editorial Status Tag */}
+          {editorialBadge && (
+            <span
+              className={`absolute top-2 z-10 px-1.5 py-[2px] rounded-[3px] text-[9px] font-bold tracking-wider uppercase shadow-[0_4px_10px_rgba(0,0,0,0.65)] pointer-events-none ${
+                variant === 'netflix-original' ? 'right-2' : 'left-2'
+              } ${
+                editorialBadge.kind === 'popular'
+                  ? 'bg-black/75 backdrop-blur-xs text-white/95 ring-1 ring-white/15'
+                  : 'bg-[#E50914] text-white'
+              }`}
+            >
+              {editorialBadge.label}
+            </span>
+          )}
+
           {/* Subtle Bottom Title Scrim for Landscape & Continue Thumbnails */}
           {(variant === 'landscape' || variant === 'continue') && (
             <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black via-black/65 to-transparent flex flex-col justify-end px-2.5 pb-2.5 pointer-events-none">
               {variant === 'continue' && (episodeBadge || remainingLabel) && (
-                <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-white mb-0.5">
+                <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-white mb-0.5 tabular-nums">
                   {episodeBadge && (
-                    <span className="px-1.5 py-[1px] rounded-[2px] bg-black/80 border border-white/20 text-white">
+                    <span className="px-1.5 py-[1px] rounded-[3px] bg-black/80 border border-white/20 text-white">
                       {episodeBadge}
                     </span>
                   )}
@@ -327,7 +373,7 @@ function MovieCardBase({
               ease: [0.22, 1, 0.36, 1],
             }}
             style={{ transformOrigin: origin }}
-            className="absolute top-[-16%] left-0 right-0 z-50 rounded-[6px] bg-[#181818] shadow-[0_14px_28px_rgba(0,0,0,0.85)] overflow-hidden ring-1 ring-white/10 will-change-transform"
+            className="absolute top-[-16%] left-0 right-0 z-50 rounded-[8px] bg-[#181818] shadow-[0_24px_60px_rgba(0,0,0,0.92)] overflow-hidden ring-1 ring-white/20 will-change-transform"
           >
             {/* Hover Artwork Header (16:9) */}
             <div
@@ -370,7 +416,7 @@ function MovieCardBase({
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0 }}
                     transition={{ duration: 0.2 }}
-                    className="absolute top-2 right-2 px-1.5 py-0.5 rounded-[2px] bg-black/75 text-[9px] font-semibold tracking-wider uppercase text-white/90 border border-white/15"
+                    className="absolute top-2 right-2 px-1.5 py-0.5 rounded-[3px] bg-black/75 backdrop-blur-xs text-[9px] font-semibold tracking-wider uppercase text-white/90 ring-1 ring-white/15"
                   >
                     Vista previa
                   </motion.span>
@@ -394,25 +440,29 @@ function MovieCardBase({
               transition={{ duration: 0.18, delay: 0.04 }}
               className="p-3 space-y-2.5 bg-[#181818]"
             >
-              {/* Action Buttons */}
+              {/* Action Buttons with spring physics */}
               <div className="flex items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1.5">
                   <motion.button
                     type="button"
-                    whileTap={{ scale: 0.88 }}
+                    whileHover={{ scale: 1.08 }}
+                    whileTap={{ scale: 0.9 }}
+                    transition={{ type: 'spring', stiffness: 450, damping: 22 }}
                     onClick={(e) => {
                       e.stopPropagation();
                       onPlay(item);
                     }}
                     aria-label={`Reproducir ${title}`}
-                    className="w-7 h-7 rounded-full bg-white hover:bg-white/80 text-black flex items-center justify-center cursor-pointer transition-colors"
+                    className="w-7 h-7 rounded-full bg-white hover:bg-white/85 text-black flex items-center justify-center cursor-pointer transition-colors"
                   >
                     <Play className="w-3.5 h-3.5 fill-black ml-0.5" />
                   </motion.button>
 
                   <motion.button
                     type="button"
-                    whileTap={{ scale: 0.88 }}
+                    whileHover={{ scale: 1.08 }}
+                    whileTap={{ scale: 0.9 }}
+                    transition={{ type: 'spring', stiffness: 450, damping: 22 }}
                     onClick={(e) => {
                       e.stopPropagation();
                       onToggleMyList(item);
@@ -423,7 +473,7 @@ function MovieCardBase({
                         : `Agregar ${title} a Mi lista`
                     }
                     title={inMyList ? 'Quitar de Mi lista' : 'Agregar a Mi lista'}
-                    className="w-7 h-7 rounded-full border border-white/60 hover:border-white bg-[#2A2A2A]/70 text-white flex items-center justify-center cursor-pointer transition-colors"
+                    className="w-7 h-7 rounded-full border border-white/60 hover:border-white bg-[#2A2A2A]/75 text-white flex items-center justify-center cursor-pointer transition-colors"
                   >
                     <AnimatePresence mode="wait" initial={false}>
                       {inMyList ? (
@@ -432,7 +482,7 @@ function MovieCardBase({
                           initial={{ rotate: -90, scale: 0.6, opacity: 0 }}
                           animate={{ rotate: 0, scale: 1, opacity: 1 }}
                           exit={{ rotate: 90, scale: 0.6, opacity: 0 }}
-                          transition={{ duration: 0.18 }}
+                          transition={{ type: 'spring', stiffness: 420, damping: 22 }}
                           className="flex items-center justify-center"
                         >
                           <Check className="w-3.5 h-3.5 text-white" />
@@ -443,7 +493,7 @@ function MovieCardBase({
                           initial={{ rotate: 90, scale: 0.6, opacity: 0 }}
                           animate={{ rotate: 0, scale: 1, opacity: 1 }}
                           exit={{ rotate: -90, scale: 0.6, opacity: 0 }}
-                          transition={{ duration: 0.18 }}
+                          transition={{ type: 'spring', stiffness: 420, damping: 22 }}
                           className="flex items-center justify-center"
                         >
                           <Plus className="w-3.5 h-3.5 text-white" />
@@ -454,7 +504,8 @@ function MovieCardBase({
 
                   <motion.button
                     type="button"
-                    whileTap={{ scale: 0.86 }}
+                    whileHover={{ scale: 1.08 }}
+                    whileTap={{ scale: 0.88 }}
                     animate={isLiked ? { scale: [1, 1.25, 1] } : { scale: 1 }}
                     transition={{ duration: 0.22 }}
                     onClick={(e) => {
@@ -466,7 +517,7 @@ function MovieCardBase({
                     className={`w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors ${
                       isLiked
                         ? 'border-white bg-white/25 text-white'
-                        : 'border-white/60 hover:border-white bg-[#2A2A2A]/70 text-white'
+                        : 'border-white/60 hover:border-white bg-[#2A2A2A]/75 text-white'
                     }`}
                   >
                     <ThumbsUp
@@ -479,14 +530,15 @@ function MovieCardBase({
                   {mediaType === 'tv' && onOpenEpisodes && (
                     <motion.button
                       type="button"
-                      whileTap={{ scale: 0.88 }}
+                      whileHover={{ scale: 1.08 }}
+                      whileTap={{ scale: 0.9 }}
                       onClick={(e) => {
                         e.stopPropagation();
                         onOpenEpisodes(item);
                       }}
                       aria-label={`Episodios de ${title}`}
                       title="Episodios"
-                      className="w-7 h-7 rounded-full border border-white/60 hover:border-white bg-[#2A2A2A]/70 text-white flex items-center justify-center cursor-pointer transition-colors"
+                      className="w-7 h-7 rounded-full border border-white/60 hover:border-white bg-[#2A2A2A]/75 text-white flex items-center justify-center cursor-pointer transition-colors"
                     >
                       <ListVideo className="w-3.5 h-3.5" />
                     </motion.button>
@@ -495,14 +547,15 @@ function MovieCardBase({
                   {variant === 'continue' && onRemoveProgress && (
                     <motion.button
                       type="button"
-                      whileTap={{ scale: 0.88 }}
+                      whileHover={{ scale: 1.08 }}
+                      whileTap={{ scale: 0.9 }}
                       onClick={(e) => {
                         e.stopPropagation();
                         onRemoveProgress(item.id, mediaType);
                       }}
                       aria-label={`Quitar ${title} de Continuar viendo`}
                       title="Quitar de Continuar viendo"
-                      className="w-7 h-7 rounded-full border border-white/60 hover:border-white bg-[#2A2A2A]/70 text-white flex items-center justify-center cursor-pointer transition-colors"
+                      className="w-7 h-7 rounded-full border border-white/60 hover:border-white bg-[#2A2A2A]/75 text-white flex items-center justify-center cursor-pointer transition-colors"
                     >
                       <X className="w-3.5 h-3.5" />
                     </motion.button>
@@ -510,14 +563,15 @@ function MovieCardBase({
 
                   <motion.button
                     type="button"
-                    whileTap={{ scale: 0.88 }}
+                    whileHover={{ scale: 1.08 }}
+                    whileTap={{ scale: 0.9 }}
                     onClick={(e) => {
                       e.stopPropagation();
                       onMoreInfo(item);
                     }}
                     aria-label={`Más información de ${title}`}
                     title="Más información"
-                    className="w-7 h-7 rounded-full border border-white/60 hover:border-white bg-[#2A2A2A]/70 text-white flex items-center justify-center cursor-pointer transition-colors"
+                    className="w-7 h-7 rounded-full border border-white/60 hover:border-white bg-[#2A2A2A]/75 text-white flex items-center justify-center cursor-pointer transition-colors"
                   >
                     <ChevronDown className="w-4 h-4" />
                   </motion.button>
@@ -529,7 +583,7 @@ function MovieCardBase({
                 <span className="font-bold text-[#46D369] tabular-nums">
                   {matchScore}% de coincidencia
                 </span>
-                <span className="border border-white/40 text-[#BCBCBC] px-1 py-[1px] text-[9px] font-medium">
+                <span className="border border-white/40 text-[#BCBCBC] px-1 py-[1px] text-[9px] font-medium tabular-nums">
                   {ageRating}
                 </span>
                 <span className="border border-white/40 text-[#BCBCBC] px-1 py-[1px] text-[8px] font-semibold tracking-wide">

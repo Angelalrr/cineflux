@@ -20,6 +20,7 @@ import { ProfilePinModal } from './ProfilePinModal';
 
 interface WhoIsWatchingProps {
   profiles: Profile[];
+  heroBackdropUrl?: string | null;
   initialManageMode?: boolean;
   initialEditProfileId?: string | null;
   onSelectProfile: (id: string) => void;
@@ -109,6 +110,7 @@ export function ProfileAvatarImg({
 
 export function WhoIsWatching({
   profiles,
+  heroBackdropUrl = null,
   initialManageMode = false,
   initialEditProfileId = null,
   onSelectProfile,
@@ -249,24 +251,49 @@ export function WhoIsWatching({
   const isGalleryScreen = Boolean(editingProfile && galleryOpen);
 
   return (
-    <div className="min-h-screen bg-[#141414] text-white flex flex-col overflow-x-hidden">
+    <div className="relative min-h-screen bg-[#141414] text-white flex flex-col overflow-x-hidden">
+      {/* Cinematic Blurred Trending #1 Backdrop */}
+      {heroBackdropUrl && !editingProfile && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none z-0 overflow-hidden"
+        >
+          <img
+            src={heroBackdropUrl}
+            alt=""
+            decoding="async"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover blur-xl scale-105 opacity-30"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 42%, rgba(20,20,20,0.42) 0%, rgba(20,20,20,0.88) 58%, #141414 95%)',
+            }}
+          />
+        </div>
+      )}
+
       {/* Top Bar Brand */}
-      <header className="h-[68px] px-[4%] flex items-center justify-between shrink-0">
+      <header className="relative z-10 h-[68px] px-[4%] flex items-center justify-between shrink-0">
         <CinefluxLogo className="h-[26px] md:h-[30px] w-auto" />
         {onExitEditToCatalog && !editingProfile && (
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.94 }}
             onClick={onExitEditToCatalog}
             className="text-sm text-[#B3B3B3] hover:text-white cursor-pointer transition-colors"
           >
             Volver al catálogo
-          </button>
+          </motion.button>
         )}
       </header>
 
       {/* Main Content */}
       <main
-        className={`flex-1 flex justify-center px-6 ${
+        className={`relative z-10 flex-1 flex justify-center px-6 ${
           isGalleryScreen ? 'items-start py-2' : 'items-center py-8'
         }`}
       >
@@ -646,81 +673,95 @@ export function WhoIsWatching({
 
               {/* Profiles Row */}
               <div className="flex flex-wrap items-start justify-center gap-5 sm:gap-7 md:gap-8 mb-12">
-                {profiles.map((profile, idx) => (
-                  <motion.button
-                    key={profile.id}
-                    type="button"
-                    initial={{ opacity: 0, y: 16 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      duration: 0.28,
-                      delay: idx * 0.03,
-                      ease: [0.22, 1, 0.36, 1],
-                    }}
-                    onClick={() => {
-                      if (manageMode) {
-                        openEditorForExisting(profile);
-                      } else if (isValidProfilePin(profile.pin)) {
-                        setPendingPinProfile(profile);
-                      } else {
-                        onSelectProfile(profile.id);
-                      }
-                    }}
-                    className="group flex flex-col items-center gap-2.5 cursor-pointer focus:outline-none"
-                  >
-                    <div className="relative w-[130px] h-[130px] md:w-[156px] md:h-[156px] rounded-[4px] overflow-hidden border-[3px] border-transparent group-hover:border-white group-focus-visible:border-white transition-transform duration-200 group-hover:scale-[1.06] bg-[#222222] shadow-lg will-change-transform">
-                      <ProfileAvatarImg
-                        src={profile.avatarUrl}
-                        name={profile.name}
-                        bgColor={profile.avatarBg}
+                {profiles.map((profile, idx) => {
+                  const glowColor =
+                    resolveAvatarBgColor(profile.avatarUrl, profile.avatarBg) ||
+                    'rgba(229, 9, 20, 0.55)';
+                  return (
+                    <motion.button
+                      key={profile.id}
+                      type="button"
+                      initial={{ opacity: 0, y: 16 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      whileHover={{ scale: 1.04 }}
+                      whileTap={{ scale: 0.95 }}
+                      transition={{
+                        duration: 0.28,
+                        delay: idx * 0.03,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      onClick={() => {
+                        if (manageMode) {
+                          openEditorForExisting(profile);
+                        } else if (isValidProfilePin(profile.pin)) {
+                          setPendingPinProfile(profile);
+                        } else {
+                          onSelectProfile(profile.id);
+                        }
+                      }}
+                      className="group relative flex flex-col items-center gap-2.5 cursor-pointer focus:outline-none"
+                    >
+                      {/* Colored Radial Glow Matching Avatar on Hover */}
+                      <div
+                        aria-hidden="true"
+                        className="absolute -inset-3 rounded-[16px] blur-2xl opacity-0 group-hover:opacity-65 group-focus-visible:opacity-65 transition-opacity duration-300 pointer-events-none"
+                        style={{ background: glowColor }}
                       />
 
-                      {profile.isKids && !manageMode && (
-                        <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 text-[9px] font-black tracking-wider bg-gradient-to-r from-[#00A8E8] to-[#0071EB] text-white rounded-[2px] shadow">
-                          NIÑOS
-                        </span>
-                      )}
-
-                      <AnimatePresence>
-                        {manageMode && (
-                          <motion.div
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            transition={{ duration: 0.16 }}
-                            className="absolute inset-0 bg-black/55 flex items-center justify-center"
-                          >
-                            <motion.div
-                              initial={{ scale: 0.5, opacity: 0 }}
-                              animate={{ scale: 1, opacity: 1 }}
-                              exit={{ scale: 0.5, opacity: 0 }}
-                              transition={{
-                                type: 'spring',
-                                stiffness: 360,
-                                damping: 22,
-                              }}
-                              className="w-11 h-11 rounded-full border-2 border-white flex items-center justify-center text-white bg-black/40"
-                            >
-                              <Pencil className="w-5 h-5" />
-                            </motion.div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-
-                    <div className="flex flex-col items-center gap-1">
-                      <span className="text-[15px] md:text-[18px] text-[#808080] group-hover:text-white group-focus-visible:text-white transition-colors duration-150 max-w-[150px] truncate">
-                        {profile.name}
-                      </span>
-                      {isValidProfilePin(profile.pin) && !manageMode && (
-                        <Lock
-                          aria-label="Perfil protegido con PIN"
-                          className="w-4 h-4 text-[#808080] group-hover:text-white/80 transition-colors"
+                      <div className="relative w-[130px] h-[130px] md:w-[156px] md:h-[156px] rounded-[8px] overflow-hidden ring-2 ring-white/10 group-hover:ring-white group-focus-visible:ring-white transition-all duration-200 bg-[#222222] shadow-[0_18px_40px_rgba(0,0,0,0.75)] will-change-transform">
+                        <ProfileAvatarImg
+                          src={profile.avatarUrl}
+                          name={profile.name}
+                          bgColor={profile.avatarBg}
                         />
-                      )}
-                    </div>
-                  </motion.button>
-                ))}
+
+                        {profile.isKids && !manageMode && (
+                          <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 text-[9px] font-black tracking-wider bg-gradient-to-r from-[#00A8E8] to-[#0071EB] text-white rounded-[2px] shadow">
+                            NIÑOS
+                          </span>
+                        )}
+
+                        <AnimatePresence>
+                          {manageMode && (
+                            <motion.div
+                              initial={{ opacity: 0 }}
+                              animate={{ opacity: 1 }}
+                              exit={{ opacity: 0 }}
+                              transition={{ duration: 0.16 }}
+                              className="absolute inset-0 bg-black/55 flex items-center justify-center"
+                            >
+                              <motion.div
+                                initial={{ scale: 0.5, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                exit={{ scale: 0.5, opacity: 0 }}
+                                transition={{
+                                  type: 'spring',
+                                  stiffness: 360,
+                                  damping: 22,
+                                }}
+                                className="w-11 h-11 rounded-full border-2 border-white flex items-center justify-center text-white bg-black/40"
+                              >
+                                <Pencil className="w-5 h-5" />
+                              </motion.div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+
+                      <div className="relative flex flex-col items-center gap-1">
+                        <span className="text-[15px] md:text-[18px] text-[#A3A3A3] group-hover:text-white group-focus-visible:text-white transition-colors duration-150 max-w-[150px] truncate">
+                          {profile.name}
+                        </span>
+                        {isValidProfilePin(profile.pin) && !manageMode && (
+                          <Lock
+                            aria-label="Perfil protegido con PIN"
+                            className="w-4 h-4 text-[#808080] group-hover:text-white/80 transition-colors"
+                          />
+                        )}
+                      </div>
+                    </motion.button>
+                  );
+                })}
 
                 {/* "+ Agregar perfil" in Manage Mode when < 5 */}
                 {manageMode && profiles.length < MAX_PROFILES && (
@@ -728,6 +769,8 @@ export function WhoIsWatching({
                     type="button"
                     initial={{ opacity: 0, scale: 0.9 }}
                     animate={{ opacity: 1, scale: 1 }}
+                    whileHover={{ scale: 1.04 }}
+                    whileTap={{ scale: 0.95 }}
                     transition={{
                       duration: 0.25,
                       delay: profiles.length * 0.03,
@@ -735,7 +778,7 @@ export function WhoIsWatching({
                     onClick={openEditorForNew}
                     className="group flex flex-col items-center gap-2.5 cursor-pointer focus:outline-none"
                   >
-                    <div className="w-[130px] h-[130px] md:w-[156px] md:h-[156px] rounded-[4px] border-[3px] border-transparent group-hover:border-white group-hover:bg-[#E5E5E5] bg-transparent flex items-center justify-center transition-transform duration-200 group-hover:scale-[1.06]">
+                    <div className="w-[130px] h-[130px] md:w-[156px] md:h-[156px] rounded-[8px] ring-2 ring-white/10 group-hover:ring-white group-hover:bg-[#E5E5E5] bg-black/30 backdrop-blur-xs flex items-center justify-center transition-all duration-200">
                       <div className="w-16 h-16 rounded-full bg-[#808080]/30 group-hover:bg-transparent flex items-center justify-center text-[#808080] group-hover:text-[#141414] transition-colors">
                         <Plus className="w-12 h-12" />
                       </div>
@@ -749,8 +792,10 @@ export function WhoIsWatching({
 
               {/* Bottom Toggle Button */}
               {manageMode ? (
-                <button
+                <motion.button
                   type="button"
+                  whileHover={{ scale: 1.04 }}
+                  whileTap={{ scale: 0.94 }}
                   onClick={() => {
                     if (onExitEditToCatalog) {
                       onExitEditToCatalog();
@@ -758,18 +803,20 @@ export function WhoIsWatching({
                       setManageMode(false);
                     }
                   }}
-                  className="bg-white hover:bg-[#E50914] text-black hover:text-white font-bold text-[16px] tracking-[0.06em] px-8 py-2 cursor-pointer transition-colors duration-150"
+                  className="bg-white hover:bg-[#E50914] text-black hover:text-white font-bold text-[16px] tracking-[0.06em] px-8 py-2 rounded-[6px] cursor-pointer transition-colors duration-150"
                 >
                   Listo
-                </button>
+                </motion.button>
               ) : (
-                <button
+                <motion.button
                   type="button"
+                  whileHover={{ scale: 1.04 }}
+                  whileTap={{ scale: 0.94 }}
                   onClick={() => setManageMode(true)}
-                  className="border border-[#808080] hover:border-white text-[#808080] hover:text-white text-[15px] md:text-[17px] tracking-[0.08em] px-7 py-2 cursor-pointer transition-colors duration-150"
+                  className="border border-[#808080] hover:border-white bg-black/30 backdrop-blur-xs text-[#B3B3B3] hover:text-white text-[15px] md:text-[17px] tracking-[0.08em] px-7 py-2 rounded-[6px] cursor-pointer transition-colors duration-150"
                 >
                   Administrar perfiles
-                </button>
+                </motion.button>
               )}
             </motion.div>
           )}

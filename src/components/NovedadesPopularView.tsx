@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Bell,
   CalendarClock,
@@ -99,6 +99,7 @@ export function NovedadesPopularView({
   const [topMovies, setTopMovies] = useState<MediaItem[]>([]);
   const [topSeries, setTopSeries] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [shakingBellKey, setShakingBellKey] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -190,30 +191,41 @@ export function NovedadesPopularView({
       aria-label="Novedades populares"
       className="min-h-screen bg-[#141414] pt-[92px] pb-16 px-[4%] max-w-[1160px] mx-auto"
     >
-      {/* Top Filter Chips */}
+      {/* Top Sub-Tabs with Physical Sliding layoutId Indicator */}
       <div
         role="tablist"
         aria-label="Categorías de novedades populares"
-        className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-6 mb-6 border-b border-white/10"
+        className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-5 mb-6 border-b border-white/10"
       >
         {filterButtons.map((tab) => {
           const isActive = activeTab === tab.id;
           return (
-            <button
+            <motion.button
               key={tab.id}
               type="button"
               role="tab"
               aria-selected={isActive}
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.96 }}
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-[13px] sm:text-[14px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`relative inline-flex items-center gap-2 px-4 py-2 rounded-[8px] text-[13px] sm:text-[14px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 isActive
-                  ? 'bg-white text-black shadow-md'
-                  : 'bg-[#242424] hover:bg-[#333333] text-[#E5E5E5] border border-white/15'
+                  ? 'text-black'
+                  : 'text-[#E5E5E5] hover:text-white bg-white/[0.04] ring-1 ring-white/10'
               }`}
             >
-              {tab.icon}
-              <span>{tab.label}</span>
-            </button>
+              {isActive && (
+                <motion.span
+                  layoutId="novedades-subtab-indicator"
+                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                  className="absolute inset-0 rounded-[8px] bg-white shadow-md"
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-2">
+                {tab.icon}
+                <span>{tab.label}</span>
+              </span>
+            </motion.button>
           );
         })}
       </div>
@@ -222,14 +234,14 @@ export function NovedadesPopularView({
         <div className="space-y-8">
           {Array.from({ length: 4 }).map((_, idx) => (
             <div key={idx} className="flex gap-6">
-              <div className="w-16 h-16 rounded-[4px] netflix-shimmer shrink-0" />
+              <div className="w-16 h-16 rounded-[8px] netflix-shimmer shrink-0" />
               <div className="flex-1 aspect-video max-h-[340px] rounded-[8px] netflix-shimmer" />
             </div>
           ))}
         </div>
       ) : activeTab === 'upcoming' ? (
         <div className="space-y-10">
-          {upcomingItems.slice(0, 14).map((item) => {
+          {upcomingItems.slice(0, 14).map((item, idx) => {
             const mediaType = inferMediaType(item);
             const title = getMediaTitle(item);
             const dateStr = item.release_date || item.first_air_date;
@@ -240,13 +252,20 @@ export function NovedadesPopularView({
             );
             const genres = resolveGenreNames(item, genreMap, undefined, 3);
             const reminded = hasReminder(item.id, mediaType);
+            const bellKey = `${mediaType}-${item.id}`;
+            const isShaking = shakingBellKey === bellKey;
 
             return (
               <motion.article
-                key={`${mediaType}-${item.id}`}
-                initial={{ opacity: 0, y: 16 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                key={bellKey}
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.1 }}
+                transition={{
+                  duration: 0.35,
+                  delay: idx < 4 ? idx * 0.04 : 0,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
                 className="flex flex-col sm:flex-row gap-4 sm:gap-7 items-start"
               >
                 {/* Left Narrow Timeline Date Column */}
@@ -260,7 +279,7 @@ export function NovedadesPopularView({
                 </div>
 
                 {/* Right Wide Timeline Card */}
-                <div className="flex-1 w-full bg-[#181818] border border-white/10 rounded-[8px] overflow-hidden shadow-[0_14px_36px_rgba(0,0,0,0.65)]">
+                <div className="flex-1 w-full bg-[#181818] ring-1 ring-white/10 rounded-[8px] overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.75)]">
                   <div
                     onClick={() => onMoreInfo(item)}
                     className="relative w-full aspect-video max-h-[380px] bg-[#222222] cursor-pointer group overflow-hidden"
@@ -278,7 +297,7 @@ export function NovedadesPopularView({
                       <div className="w-full h-full bg-[#242424]" />
                     )}
                     <div className="absolute inset-0 bg-gradient-to-t from-[#181818] via-transparent to-black/20" />
-                    <span className="absolute top-3 left-3 px-2 py-0.5 rounded-[3px] bg-black/75 border border-white/15 text-[10px] font-bold tracking-wider uppercase text-white">
+                    <span className="absolute top-3 left-3 px-2 py-0.5 rounded-[3px] bg-black/75 ring-1 ring-white/15 text-[10px] font-bold tracking-wider uppercase text-white">
                       {mediaType === 'tv' ? 'Serie' : 'Película'}
                     </span>
                   </div>
@@ -291,45 +310,79 @@ export function NovedadesPopularView({
                           mediaType={mediaType}
                           title={title}
                           as="h2"
+                          wrapperClassName="min-h-[68px] sm:min-h-[82px] flex items-end"
                           logoClassName="max-h-[68px] sm:max-h-[82px] w-auto max-w-[240px] sm:max-w-[300px] object-contain object-left drop-shadow-[0_3px_10px_rgba(0,0,0,0.8)]"
                           fallbackClassName="text-[22px] sm:text-[26px] font-extrabold text-white leading-tight"
                         />
-                        <p className="text-[12px] font-semibold text-[#B3B3B3]">
+                        <p className="text-[12px] font-semibold text-[#B3B3B3] tabular-nums">
                           {dateParts.formatted}
                         </p>
                       </div>
 
                       <div className="flex items-center gap-2.5 shrink-0">
-                        <button
+                        <motion.button
                           type="button"
-                          onClick={() => onToggleReminder(item.id, mediaType)}
-                          className={`inline-flex items-center gap-2 px-4 py-2 rounded-[4px] text-[13px] font-semibold cursor-pointer transition-colors border ${
+                          whileHover={{ scale: 1.04 }}
+                          whileTap={{ scale: 0.94 }}
+                          onClick={() => {
+                            if (!reminded) {
+                              setShakingBellKey(bellKey);
+                              window.setTimeout(() => {
+                                setShakingBellKey((cur) =>
+                                  cur === bellKey ? null : cur
+                                );
+                              }, 420);
+                            }
+                            onToggleReminder(item.id, mediaType);
+                          }}
+                          className={`inline-flex items-center gap-2 px-4 py-2 rounded-[6px] text-[13px] font-semibold cursor-pointer transition-colors ring-1 ${
                             reminded
-                              ? 'bg-[#46D369]/15 border-[#46D369] text-[#46D369]'
-                              : 'bg-white/10 hover:bg-white/20 border-white/20 text-white'
+                              ? 'bg-[#46D369]/15 ring-[#46D369] text-[#46D369]'
+                              : 'bg-white/10 hover:bg-white/20 ring-white/20 text-white'
                           }`}
                         >
-                          {reminded ? (
-                            <>
-                              <Check className="w-4 h-4" />
-                              <span>Recordatorio activado</span>
-                            </>
-                          ) : (
-                            <>
-                              <Bell className="w-4 h-4" />
-                              <span>Recordarme</span>
-                            </>
-                          )}
-                        </button>
+                          <AnimatePresence mode="wait" initial={false}>
+                            {reminded && !isShaking ? (
+                              <motion.span
+                                key="check"
+                                initial={{ scale: 0.5, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                exit={{ scale: 0.5, opacity: 0 }}
+                                transition={{ type: 'spring', stiffness: 420, damping: 20 }}
+                                className="flex items-center"
+                              >
+                                <Check className="w-4 h-4" />
+                              </motion.span>
+                            ) : (
+                              <motion.span
+                                key="bell"
+                                animate={
+                                  isShaking
+                                    ? { rotate: [0, -18, 18, -10, 10, 0] }
+                                    : { rotate: 0 }
+                                }
+                                transition={{ duration: 0.38 }}
+                                className="flex items-center"
+                              >
+                                <Bell className="w-4 h-4" />
+                              </motion.span>
+                            )}
+                          </AnimatePresence>
+                          <span>
+                            {reminded ? 'Recordatorio activado' : 'Recordarme'}
+                          </span>
+                        </motion.button>
 
-                        <button
+                        <motion.button
                           type="button"
+                          whileHover={{ scale: 1.04 }}
+                          whileTap={{ scale: 0.94 }}
                           onClick={() => onMoreInfo(item)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[4px] bg-[#2B2B2B] hover:bg-[#3A3A3A] border border-white/20 text-white text-[13px] font-semibold cursor-pointer transition-colors"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[6px] bg-[#2B2B2B] hover:bg-[#3A3A3A] ring-1 ring-white/20 text-white text-[13px] font-semibold cursor-pointer transition-colors"
                         >
                           <Info className="w-4 h-4" />
                           <span>Info</span>
-                        </button>
+                        </motion.button>
                       </div>
                     </div>
 
@@ -375,22 +428,27 @@ export function NovedadesPopularView({
             return (
               <motion.article
                 key={`${mediaType}-${item.id}`}
-                initial={{ opacity: 0, y: 14 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.24, delay: Math.min(idx * 0.03, 0.25) }}
-                className="flex flex-col md:flex-row gap-4 md:gap-6 bg-[#181818] border border-white/10 rounded-[8px] overflow-hidden p-4 sm:p-5 items-stretch"
+                initial={{ opacity: 0, y: 18 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.1 }}
+                transition={{
+                  duration: 0.3,
+                  delay: idx < 4 ? idx * 0.04 : 0,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="flex flex-col md:flex-row gap-4 md:gap-6 bg-[#181818] ring-1 ring-white/10 rounded-[8px] overflow-hidden p-4 sm:p-5 items-stretch shadow-[0_18px_40px_rgba(0,0,0,0.65)]"
               >
                 {showRank && (
                   <div className="hidden md:flex items-center justify-center w-24 shrink-0">
                     <div className="h-28">
-                      <Top10NumberSvg rank={idx + 1} />
+                      <Top10NumberSvg rank={idx + 1} applyDecreasingScale={false} />
                     </div>
                   </div>
                 )}
 
                 <div
                   onClick={() => onMoreInfo(item)}
-                  className="relative w-full md:w-[300px] aspect-video rounded-[4px] overflow-hidden bg-[#222222] shrink-0 cursor-pointer group"
+                  className="relative w-full md:w-[300px] aspect-video rounded-[6px] overflow-hidden bg-[#222222] shrink-0 cursor-pointer group"
                 >
                   {backdropUrl && (
                     <img
@@ -403,7 +461,7 @@ export function NovedadesPopularView({
                     />
                   )}
                   {showRank && (
-                    <span className="md:hidden absolute top-2 left-2 px-2 py-0.5 rounded-[3px] bg-[#E50914] text-xs font-black text-white">
+                    <span className="md:hidden absolute top-2 left-2 px-2 py-0.5 rounded-[3px] bg-[#E50914] text-xs font-black text-white tabular-nums">
                       N.º {idx + 1}
                     </span>
                   )}
@@ -416,6 +474,7 @@ export function NovedadesPopularView({
                       mediaType={mediaType}
                       title={title}
                       as="h2"
+                      wrapperClassName="min-h-[54px] flex items-end"
                       logoClassName="max-h-[54px] w-auto max-w-[230px] object-contain object-left"
                       fallbackClassName="text-[20px] sm:text-[22px] font-bold text-white"
                     />
@@ -440,36 +499,62 @@ export function NovedadesPopularView({
                   </div>
 
                   <div className="flex items-center gap-2.5 flex-wrap pt-1">
-                    <button
+                    <motion.button
                       type="button"
+                      whileHover={{ scale: 1.04 }}
+                      whileTap={{ scale: 0.94 }}
                       onClick={() => onPlay(item)}
-                      className="inline-flex items-center gap-2 bg-white hover:bg-white/85 text-black font-bold text-[13px] px-4 py-2 rounded-[4px] cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-2 bg-white hover:bg-white/90 text-black font-bold text-[13px] px-4 py-2 rounded-[6px] cursor-pointer transition-colors"
                     >
                       <Play className="w-4 h-4 fill-black text-black" />
                       <span>Reproducir</span>
-                    </button>
+                    </motion.button>
 
-                    <button
+                    <motion.button
                       type="button"
+                      whileHover={{ scale: 1.04 }}
+                      whileTap={{ scale: 0.94 }}
                       onClick={() => onToggleMyList(item)}
-                      className="inline-flex items-center gap-1.5 bg-[#262626] hover:bg-[#333333] border border-white/20 text-white font-semibold text-[13px] px-3.5 py-2 rounded-[4px] cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-1.5 bg-[#262626] hover:bg-[#333333] ring-1 ring-white/20 text-white font-semibold text-[13px] px-3.5 py-2 rounded-[6px] cursor-pointer transition-colors"
                     >
-                      {inList ? (
-                        <Check className="w-4 h-4 text-[#46D369]" />
-                      ) : (
-                        <Plus className="w-4 h-4" />
-                      )}
+                      <AnimatePresence mode="wait" initial={false}>
+                        {inList ? (
+                          <motion.span
+                            key="check"
+                            initial={{ rotate: -90, scale: 0.6, opacity: 0 }}
+                            animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                            exit={{ rotate: 90, scale: 0.6, opacity: 0 }}
+                            transition={{ duration: 0.18 }}
+                            className="flex items-center"
+                          >
+                            <Check className="w-4 h-4 text-[#46D369]" />
+                          </motion.span>
+                        ) : (
+                          <motion.span
+                            key="plus"
+                            initial={{ rotate: 90, scale: 0.6, opacity: 0 }}
+                            animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                            exit={{ rotate: -90, scale: 0.6, opacity: 0 }}
+                            transition={{ duration: 0.18 }}
+                            className="flex items-center"
+                          >
+                            <Plus className="w-4 h-4" />
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
                       <span>{inList ? 'En Mi lista' : 'Mi lista'}</span>
-                    </button>
+                    </motion.button>
 
-                    <button
+                    <motion.button
                       type="button"
+                      whileHover={{ scale: 1.04 }}
+                      whileTap={{ scale: 0.94 }}
                       onClick={() => onMoreInfo(item)}
-                      className="inline-flex items-center gap-1.5 bg-transparent hover:bg-white/10 border border-white/20 text-white font-semibold text-[13px] px-3.5 py-2 rounded-[4px] cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-1.5 bg-transparent hover:bg-white/10 ring-1 ring-white/20 text-white font-semibold text-[13px] px-3.5 py-2 rounded-[6px] cursor-pointer transition-colors"
                     >
                       <Info className="w-4 h-4" />
                       <span>Info</span>
-                    </button>
+                    </motion.button>
                   </div>
                 </div>
               </motion.article>

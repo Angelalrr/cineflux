@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { getTop10ScaleFactor } from '../utils/cardBadges';
 
 export function CinefluxLogo({ className = 'h-6 w-auto' }: { className?: string }) {
   const maskId = useId();
@@ -56,26 +57,65 @@ export function CinefluxCMark({ className = 'w-4 h-6' }: { className?: string })
 export const NetflixLogo = CinefluxLogo;
 export const NetflixNMark = CinefluxCMark;
 
-export function Top10NumberSvg({ rank }: { rank: number }) {
+export function Top10NumberSvg({
+  rank,
+  applyDecreasingScale = true,
+}: {
+  rank: number;
+  applyDecreasingScale?: boolean;
+}) {
+  const gradId = useId();
   const isDoubleDigit = rank >= 10;
+  const scaleFactor = applyDecreasingScale ? getTop10ScaleFactor(rank) : 1;
+
   return (
     <svg
-      viewBox={isDoubleDigit ? '0 0 185 180' : '0 0 130 180'}
-      className="h-full w-auto shrink-0 select-none pointer-events-none"
+      viewBox={isDoubleDigit ? '0 0 198 188' : '0 0 136 188'}
+      style={{
+        transform: `scale(${scaleFactor})`,
+        transformOrigin: 'bottom right',
+      }}
+      className="h-full w-auto shrink-0 select-none pointer-events-none drop-shadow-[0_8px_18px_rgba(0,0,0,0.88)] will-change-transform"
       aria-hidden="true"
     >
+      <defs>
+        <linearGradient id={gradId} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#A6A6A6" />
+          <stop offset="48%" stopColor="#686868" />
+          <stop offset="100%" stopColor="#323232" />
+        </linearGradient>
+      </defs>
+      {/* Outer dark metallic rim stroke */}
       <text
-        x={isDoubleDigit ? '92' : '68'}
-        y="162"
+        x={isDoubleDigit ? '98' : '70'}
+        y="168"
         textAnchor="middle"
-        fill="#000000"
-        stroke="#595959"
-        strokeWidth="4.5"
+        fill="#080808"
+        stroke="#1C1C1C"
+        strokeWidth="8"
         strokeLinejoin="round"
         style={{
-          fontFamily: "'Helvetica Neue', Helvetica, Arial, sans-serif",
-          fontWeight: 900,
-          fontSize: '185px',
+          fontFamily: "'Outfit', 'Plus Jakarta Sans', 'Helvetica Neue', sans-serif",
+          fontWeight: 800,
+          fontSize: '188px',
+          letterSpacing: isDoubleDigit ? '-14px' : '-4px',
+        }}
+      >
+        {rank}
+      </text>
+      {/* Inner 3D silver-to-graphite metallic stroke */}
+      <text
+        x={isDoubleDigit ? '98' : '70'}
+        y="168"
+        textAnchor="middle"
+        fill="#0A0A0A"
+        stroke={`url(#${gradId})`}
+        strokeWidth="4.2"
+        strokeLinejoin="round"
+        style={{
+          fontFamily: "'Outfit', 'Plus Jakarta Sans', 'Helvetica Neue', sans-serif",
+          fontWeight: 800,
+          fontSize: '188px',
           letterSpacing: isDoubleDigit ? '-14px' : '-4px',
         }}
       >

@@ -1,13 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Cast,
   Check,
+  Copy,
   Flag,
   FolderOpen,
   KeyRound,
   Loader2,
   Play,
+  Power,
+  RefreshCw,
   Search,
+  SlidersHorizontal,
+  Tv,
   Upload,
 } from 'lucide-react';
 import type {
@@ -1027,6 +1033,131 @@ export function NetflixReportLocalPopover({
         <FolderOpen className="w-4 h-4 text-[#B3B3B3]" />
         <span>Reproducir archivo local</span>
       </button>
+    </motion.div>
+  );
+}
+
+/* ─── Top-Right Cast Status / Requirements Popover ──────────────────────── */
+
+export function NetflixCastPopover({
+  isConnected,
+  deviceName,
+  noticeMessage,
+  remoteStreamUrl,
+  currentServerLabel,
+  onRetryCast,
+  onOpenSources,
+  onDisconnectCast,
+  onCopyDirectUrl,
+  copiedDirectUrl,
+}: {
+  isConnected: boolean;
+  deviceName: string | null;
+  noticeMessage: string | null;
+  remoteStreamUrl: string | null;
+  currentServerLabel?: string | null;
+  onRetryCast: () => void;
+  onOpenSources: () => void;
+  onDisconnectCast: () => void;
+  onCopyDirectUrl: () => void;
+  copiedDirectUrl: boolean;
+}) {
+  return (
+    <motion.div
+      role="dialog"
+      aria-label="Transmitir a pantalla"
+      initial={{ opacity: 0, y: -8, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: -6, scale: 0.97 }}
+      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+      onClick={(e) => e.stopPropagation()}
+      className="absolute top-full right-0 mt-2 w-[min(90vw,330px)] bg-[#1C1C1C]/96 backdrop-blur-md border border-white/15 rounded-[6px] p-4 shadow-[0_20px_54px_rgba(0,0,0,0.95)] z-50 space-y-3"
+    >
+      {isConnected ? (
+        <>
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-[4px] bg-[#38BDF8]/15 border border-[#38BDF8]/40 flex items-center justify-center shrink-0">
+              <Tv className="w-4 h-4 text-[#38BDF8]" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] uppercase tracking-wider font-bold text-[#38BDF8]">
+                Conectado a TV
+              </p>
+              <p className="text-[14px] font-bold text-white truncate">
+                {deviceName || 'Televisor'}
+              </p>
+              {currentServerLabel && (
+                <p className="text-[11px] text-[#999999] truncate mt-0.5">
+                  Fuente activa: {currentServerLabel}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-1.5 pt-1">
+            <button
+              type="button"
+              onClick={onOpenSources}
+              className="w-full text-left px-3 py-2 rounded-[4px] bg-white/8 hover:bg-white/15 border border-white/10 text-[12px] font-semibold text-white flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#CCCCCC]" />
+              <span>Cambiar fuente o audio en la TV</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onDisconnectCast}
+              className="w-full text-left px-3 py-2 rounded-[4px] bg-[#E50914]/15 hover:bg-[#E50914]/25 border border-[#E50914]/40 text-[12px] font-bold text-[#FF6B73] flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Power className="w-3.5 h-3.5" />
+              <span>Detener transmisión y seguir aquí</span>
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-[4px] bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
+              <Cast className="w-4 h-4 text-white" />
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-[13px] font-bold text-white">
+                Transmitir a televisor
+              </p>
+              <p className="text-[12px] text-[#B3B3B3] leading-relaxed">
+                {noticeMessage ||
+                  'Para transmitir a tu TV abre CINEFLUX en Chrome o Edge bajo http://localhost o https:// en el mismo Wi-Fi de tu televisor (o Safari para AirPlay).'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onRetryCast}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[4px] bg-white hover:bg-white/90 text-black text-[12px] font-bold cursor-pointer transition-colors"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Reintentar</span>
+            </button>
+
+            {remoteStreamUrl && (
+              <button
+                type="button"
+                onClick={onCopyDirectUrl}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[4px] bg-[#2B2B2B] hover:bg-[#3A3A3A] border border-white/15 text-white text-[12px] font-semibold cursor-pointer transition-colors"
+              >
+                {copiedDirectUrl ? (
+                  <Check className="w-3.5 h-3.5 text-[#46D369]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>{copiedDirectUrl ? 'Copiado' : 'Copiar URL'}</span>
+              </button>
+            )}
+          </div>
+        </>
+      )}
     </motion.div>
   );
 }

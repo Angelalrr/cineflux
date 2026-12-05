@@ -63,7 +63,7 @@ export function CatalogGridView({
           onLoadMore();
         }
       },
-      { rootMargin: '400px' }
+      { rootMargin: '1600px 0px' }
     );
 
     observer.observe(node);
@@ -136,7 +136,7 @@ export function CatalogGridView({
           {Array.from({ length: 18 }).map((_, idx) => (
             <div
               key={idx}
-              className="aspect-video w-full rounded-[4px] netflix-shimmer"
+              className="aspect-video w-full rounded-[8px] netflix-shimmer"
             />
           ))}
         </div>

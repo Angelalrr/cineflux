@@ -10,7 +10,18 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { MediaItem } from '../types/tmdb';
-import { fetchTrailerVideo, getImageUrl } from '../services/tmdb';
+import {
+  fetchMediaLogoPath,
+  fetchTrailerVideo,
+  getImageUrl,
+} from '../services/tmdb';
+import {
+  DEFAULT_AMBIENT_RGB,
+  extractDominantColor,
+  formatAmbientRgba,
+  getFallbackAmbientColor,
+  type AmbientRgb,
+} from '../utils/ambientColor';
 import {
   getAgeRating,
   getMediaTitle,
@@ -26,6 +37,7 @@ interface HeroBillboardProps {
   onToggleMute: () => void;
   pauseAutoSlide?: boolean;
   autoplayPreviews?: boolean;
+  onAmbientColorChange?: (rgb: AmbientRgb) => void;
   onPlay: (item: MediaItem) => void;
   onMoreInfo: (item: MediaItem) => void;
 }
@@ -45,28 +57,18 @@ const HERO_SLIDE_VARIANTS = {
   }),
 };
 
-const HERO_STAGGER_CONTAINER = {
-  hidden: { opacity: 0 },
-  visible: {
-    opacity: 1,
-    transition: {
-      staggerChildren: 0.06,
-      delayChildren: 0.08,
-    },
-  },
-};
-
-const HERO_STAGGER_ITEM = {
+const HERO_COPY_ITEM = (delay: number) => ({
   hidden: { opacity: 0, y: 16 },
   visible: {
     opacity: 1,
     y: 0,
     transition: {
-      duration: 0.42,
+      duration: 0.48,
+      delay,
       ease: [0.22, 1, 0.36, 1] as const,
     },
   },
-};
+});
 
 export function HeroBillboard({
   items,
@@ -75,6 +77,7 @@ export function HeroBillboard({
   onToggleMute,
   pauseAutoSlide = false,
   autoplayPreviews = true,
+  onAmbientColorChange,
   onPlay,
   onMoreInfo,
 }: HeroBillboardProps) {
@@ -84,6 +87,7 @@ export function HeroBillboard({
   const [trailerKey, setTrailerKey] = useState<string | null>(null);
   const [previewActive, setPreviewActive] = useState(false);
   const [slideDurationMs, setSlideDurationMs] = useState(7000);
+  const [ambientRgb, setAmbientRgb] = useState<AmbientRgb>(DEFAULT_AMBIENT_RGB);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const safeIndex =
@@ -100,6 +104,63 @@ export function HeroBillboard({
     setPreviewActive(false);
     setSlideDurationMs(7000);
   }, [listSignature]);
+
+  // Preload all 6 slide logos & backdrops into browser memory immediately
+  useEffect(() => {
+    if (featuredItems.length === 0) return;
+    let cancelled = false;
+
+    featuredItems.forEach((item) => {
+      const mType = inferMediaType(item);
+      fetchMediaLogoPath(item.id, mType)
+        .then((path) => {
+          if (cancelled || !path) return;
+          const url = getImageUrl(path, 'w500');
+          if (url) {
+            const preloadImg = new Image();
+            preloadImg.referrerPolicy = 'no-referrer';
+            preloadImg.decoding = 'async';
+            preloadImg.src = url;
+          }
+        })
+        .catch(() => {
+          // Ignore prefetch errors
+        });
+
+      const slideBackdrop = getImageUrl(item.backdrop_path, 'original');
+      if (slideBackdrop) {
+        const bgImg = new Image();
+        bgImg.referrerPolicy = 'no-referrer';
+        bgImg.decoding = 'async';
+        bgImg.src = slideBackdrop;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [listSignature]);
+
+  // Extract adaptive dominant RGB color from active Hero backdrop
+  useEffect(() => {
+    if (!activeItem) return;
+    const immediateFallback = getFallbackAmbientColor(activeItem.genre_ids);
+    setAmbientRgb(immediateFallback);
+    onAmbientColorChange?.(immediateFallback);
+
+    const sampleUrl = getImageUrl(activeItem.backdrop_path, 'w300');
+    let cancelled = false;
+
+    extractDominantColor(sampleUrl, activeItem.genre_ids).then((rgb) => {
+      if (cancelled) return;
+      setAmbientRgb(rgb);
+      onAmbientColorChange?.(rgb);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeItem?.id, activeItem?.backdrop_path, onAmbientColorChange]);
 
   const goToNext = useCallback(() => {
     if (featuredItems.length <= 1) return;
@@ -146,7 +207,6 @@ export function HeroBillboard({
           if (cancelled) return;
           if (video?.key) {
             setTrailerKey(video.key);
-            // 1.5s lead-in + 12s background trailer playback
             setSlideDurationMs(13500);
           } else {
             setSlideDurationMs(7000);
@@ -216,13 +276,13 @@ export function HeroBillboard({
           }}
         />
         <div className="relative z-10 h-full flex flex-col justify-center px-[4%] max-w-[650px] pt-10">
-          <div className="h-5 w-28 bg-[#2E2E2E] rounded netflix-shimmer mb-4" />
-          <div className="h-14 w-3/4 bg-[#2E2E2E] rounded netflix-shimmer mb-4" />
-          <div className="h-4 w-full bg-[#2E2E2E] rounded netflix-shimmer mb-2" />
-          <div className="h-4 w-5/6 bg-[#2E2E2E] rounded netflix-shimmer mb-6" />
+          <div className="h-5 w-28 rounded-[6px] netflix-shimmer mb-4" />
+          <div className="h-24 w-3/4 rounded-[8px] netflix-shimmer mb-4" />
+          <div className="h-4 w-full rounded netflix-shimmer mb-2" />
+          <div className="h-4 w-5/6 rounded netflix-shimmer mb-6" />
           <div className="flex gap-3">
-            <div className="h-11 w-36 bg-[#2E2E2E] rounded netflix-shimmer" />
-            <div className="h-11 w-44 bg-[#2E2E2E] rounded netflix-shimmer" />
+            <div className="h-11 w-36 rounded-[6px] netflix-shimmer" />
+            <div className="h-11 w-44 rounded-[6px] netflix-shimmer" />
           </div>
         </div>
       </section>
@@ -290,57 +350,73 @@ export function HeroBillboard({
         </motion.div>
       </AnimatePresence>
 
+      {/* Adaptive Ambient Radial Aura Blending Hero into #141414 */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 pointer-events-none z-[1]"
+        style={{
+          transition: 'background 1.2s ease',
+          background: `radial-gradient(ellipse 75% 58% at 24% 88%, ${formatAmbientRgba(
+            ambientRgb,
+            0.34
+          )} 0%, ${formatAmbientRgba(ambientRgb, 0.12)} 42%, transparent 74%)`,
+        }}
+      />
+
       {/* Double Gradient Scrim */}
       <div
         className="absolute inset-0 pointer-events-none z-[1]"
         style={{
           background:
-            'linear-gradient(77deg, rgba(0,0,0,0.72) 0%, transparent 85%)',
+            'linear-gradient(77deg, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.28) 46%, transparent 85%)',
         }}
       />
       <div
         className="absolute inset-0 pointer-events-none z-[1]"
         style={{
           background:
-            'linear-gradient(180deg, hsla(0,0%,8%,0) 0%, hsla(0,0%,8%,0.15) 15%, hsla(0,0%,8%,0.35) 29%, hsla(0,0%,8%,0.58) 44%, #141414 72%, #141414 100%)',
+            'linear-gradient(180deg, hsla(0,0%,8%,0) 0%, hsla(0,0%,8%,0.12) 15%, hsla(0,0%,8%,0.35) 30%, hsla(0,0%,8%,0.64) 48%, #141414 78%, #141414 100%)',
         }}
       />
 
-      {/* Left/Right Discreet Carousel Arrows */}
+      {/* Left/Right Sleek Gradient Carousel Arrows */}
       {featuredItems.length > 1 && (
         <>
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.92 }}
             onClick={goToPrev}
             aria-label="Título destacado anterior"
-            className="hidden sm:flex items-center justify-center absolute left-1.5 top-1/2 -translate-y-1/2 z-20 w-8 h-12 rounded-[4px] bg-black/35 hover:bg-black/75 text-white/80 hover:text-white opacity-0 group-hover/hero:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 cursor-pointer"
+            className="hidden sm:flex items-center justify-center absolute left-0 top-0 bottom-20 z-20 w-14 bg-gradient-to-r from-[#141414]/80 via-[#141414]/35 to-transparent text-white/75 hover:text-white opacity-0 group-hover/hero:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 cursor-pointer"
           >
-            <ChevronLeft className="w-6 h-6" />
-          </button>
-          <button
+            <ChevronLeft className="w-7 h-7 drop-shadow" />
+          </motion.button>
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.92 }}
             onClick={goToNext}
             aria-label="Siguiente título destacado"
-            className="hidden sm:flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 z-20 w-8 h-12 rounded-[4px] bg-black/35 hover:bg-black/75 text-white/80 hover:text-white opacity-0 group-hover/hero:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 cursor-pointer"
+            className="hidden sm:flex items-center justify-center absolute right-0 top-0 bottom-20 z-20 w-14 bg-gradient-to-l from-[#141414]/80 via-[#141414]/35 to-transparent text-white/75 hover:text-white opacity-0 group-hover/hero:opacity-100 focus-visible:opacity-100 transition-opacity duration-200 cursor-pointer"
           >
-            <ChevronRight className="w-6 h-6" />
-          </button>
+            <ChevronRight className="w-7 h-7 drop-shadow" />
+          </motion.button>
         </>
       )}
 
-      {/* Left Information Block with Staggered Entrance */}
+      {/* Left Information Block with Choreographed Staggered Entrance */}
       <AnimatePresence mode="wait">
         <motion.div
           key={`hero-copy-${activeItem.id}-${safeIndex}`}
-          variants={HERO_STAGGER_CONTAINER}
           initial="hidden"
           animate="visible"
-          exit={{ opacity: 0, transition: { duration: 0.2 } }}
+          exit={{ opacity: 0, x: direction >= 0 ? -18 : 18, transition: { duration: 0.2 } }}
           className="relative z-10 h-full flex flex-col justify-center px-[4.5%] pb-16 md:pb-24 max-w-[660px]"
         >
           {/* Red C + Type Kicker */}
           <motion.div
-            variants={HERO_STAGGER_ITEM}
+            variants={HERO_COPY_ITEM(0.04)}
             className="flex items-center gap-2.5 mb-2.5"
           >
             <CinefluxCMark className="w-[17px] h-[26px]" />
@@ -349,55 +425,58 @@ export function HeroBillboard({
             </span>
           </motion.div>
 
-          {/* Official Transparent PNG Title Logo with Cinematic Typography Fallback */}
-          <motion.div variants={HERO_STAGGER_ITEM} className="mb-3.5">
+          {/* Official Transparent PNG Title Logo (0.1s choreographed slot + reserved min-height) */}
+          <motion.div variants={HERO_COPY_ITEM(0.1)} className="mb-3.5">
             <MediaLogoTitle
               tmdbId={activeItem.id}
               mediaType={mediaType}
               title={title}
               as="h1"
+              wrapperClassName="min-h-[85px] md:min-h-[120px] flex items-end"
               logoClassName="max-h-[120px] md:max-h-[150px] w-auto max-w-[290px] sm:max-w-[400px] object-contain object-left drop-shadow-[0_4px_14px_rgba(0,0,0,0.85)]"
-              fallbackClassName="text-[34px] sm:text-[46px] lg:text-[56px] font-extrabold leading-[1.06] tracking-[-0.02em] text-white netflix-title-shadow text-balance"
+              fallbackClassName="text-[34px] sm:text-[46px] lg:text-[56px] font-extrabold leading-[1.06] tracking-[-0.025em] text-white netflix-title-shadow text-balance"
             />
           </motion.div>
 
-          {/* Red TOP 10 Badge */}
+          {/* Red TOP 10 Badge (0.2s) */}
           <motion.div
-            variants={HERO_STAGGER_ITEM}
+            variants={HERO_COPY_ITEM(0.2)}
             className="flex items-center gap-2.5 mb-3.5"
           >
-            <div className="w-[28px] h-[28px] rounded-[3px] bg-[#E50914] flex flex-col items-center justify-center leading-none shadow-md shrink-0">
+            <div className="w-[28px] h-[28px] rounded-[4px] bg-[#E50914] flex flex-col items-center justify-center leading-none shadow-md shrink-0">
               <span className="text-[7px] font-black tracking-wider text-white">
                 TOP
               </span>
-              <span className="text-[12px] font-black text-white -mt-0.5">
+              <span className="text-[12px] font-black text-white -mt-0.5 tabular-nums">
                 10
               </span>
             </div>
-            <span className="text-[15px] md:text-[18px] font-bold text-white netflix-title-shadow">
+            <span className="text-[15px] md:text-[18px] font-bold text-white netflix-title-shadow tabular-nums">
               N.º {safeIndex + 1} en tendencias hoy
             </span>
           </motion.div>
 
-          {/* 3-line Truncated Overview */}
+          {/* 3-line Truncated Overview (0.28s) */}
           <motion.p
-            variants={HERO_STAGGER_ITEM}
-            className="text-[14px] md:text-[16px] lg:text-[17px] leading-[1.4] text-white/95 netflix-title-shadow line-clamp-3 mb-6 max-w-[540px]"
+            variants={HERO_COPY_ITEM(0.28)}
+            className="text-[14px] md:text-[16px] lg:text-[17px] leading-[1.45] text-white/95 netflix-title-shadow line-clamp-3 mb-6 max-w-[540px]"
           >
             {activeItem.overview ||
               'Disponible ahora en CINEFLUX con calidad HD y audio en español.'}
           </motion.p>
 
-          {/* Action Buttons */}
+          {/* Action Buttons (0.36s) */}
           <motion.div
-            variants={HERO_STAGGER_ITEM}
+            variants={HERO_COPY_ITEM(0.36)}
             className="flex items-center gap-3 flex-wrap"
           >
             <motion.button
               type="button"
+              whileHover={{ scale: 1.04 }}
               whileTap={{ scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 24 }}
               onClick={() => onPlay(activeItem)}
-              className="inline-flex items-center justify-center gap-2.5 bg-white hover:bg-white/80 text-black font-bold text-[15px] md:text-[17px] px-6 md:px-7 py-2.5 rounded-[4px] cursor-pointer transition-colors duration-150 whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="inline-flex items-center justify-center gap-2.5 bg-white hover:bg-white/90 text-black font-bold text-[15px] md:text-[17px] px-6 md:px-7 py-2.5 rounded-[6px] cursor-pointer transition-colors duration-150 whitespace-nowrap shrink-0 shadow-[0_10px_28px_rgba(0,0,0,0.45)] focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
               <Play className="w-5 h-5 fill-black text-black" />
               <span>Reproducir</span>
@@ -405,9 +484,11 @@ export function HeroBillboard({
 
             <motion.button
               type="button"
+              whileHover={{ scale: 1.04 }}
               whileTap={{ scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 24 }}
               onClick={() => onMoreInfo(activeItem)}
-              className="inline-flex items-center justify-center gap-2.5 bg-[#6D6D6E]/70 hover:bg-[#6D6D6E]/45 backdrop-blur-xs text-white font-bold text-[15px] md:text-[17px] px-6 md:px-7 py-2.5 rounded-[4px] cursor-pointer transition-colors duration-150 whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="inline-flex items-center justify-center gap-2.5 bg-[#6D6D6E]/65 hover:bg-[#6D6D6E]/45 backdrop-blur-md ring-1 ring-white/15 hover:ring-white/30 text-white font-bold text-[15px] md:text-[17px] px-6 md:px-7 py-2.5 rounded-[6px] cursor-pointer transition-colors duration-150 whitespace-nowrap shrink-0 shadow-[0_10px_28px_rgba(0,0,0,0.45)] focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
               <Info className="w-5 h-5" />
               <span>Más información</span>
@@ -421,7 +502,9 @@ export function HeroBillboard({
         <div className="flex items-center gap-3.5">
           <motion.button
             type="button"
+            whileHover={{ scale: 1.06 }}
             whileTap={{ scale: 0.9 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 24 }}
             onClick={onToggleMute}
             aria-label={
               isMuted
@@ -429,7 +512,7 @@ export function HeroBillboard({
                 : 'Silenciar vista previa'
             }
             title={isMuted ? 'Activar audio' : 'Silenciar'}
-            className="w-9 h-9 md:w-10 md:h-10 rounded-full border border-white/70 bg-black/35 hover:bg-white/15 flex items-center justify-center text-white cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            className="w-9 h-9 md:w-10 md:h-10 rounded-full ring-1 ring-white/50 hover:ring-white bg-black/40 backdrop-blur-xs hover:bg-white/15 flex items-center justify-center text-white cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
             {isMuted ? (
               <VolumeX className="w-4 h-4 md:w-5 md:h-5" />
@@ -439,8 +522,8 @@ export function HeroBillboard({
           </motion.button>
 
           <div
-            className="flex items-center h-8 md:h-9 pl-3 pr-7 md:pr-10 border-l-[3px] border-[#DCDCDC] text-[14px] md:text-[15px] font-medium text-white"
-            style={{ backgroundColor: 'rgba(51, 51, 51, 0.6)' }}
+            className="flex items-center h-8 md:h-9 pl-3 pr-7 md:pr-10 border-l-[3px] border-[#DCDCDC] text-[14px] md:text-[15px] font-medium text-white tabular-nums backdrop-blur-xs"
+            style={{ backgroundColor: 'rgba(35, 35, 35, 0.65)' }}
           >
             {ageRating}
           </div>
@@ -500,14 +583,16 @@ export function HeroErrorState({ onRetry }: { onRetry: () => void }) {
       <p className="text-sm md:text-base text-[#B3B3B3] mb-6 max-w-md">
         Verifica tu conexión a internet e intenta cargar los títulos nuevamente.
       </p>
-      <button
+      <motion.button
         type="button"
+        whileHover={{ scale: 1.04 }}
+        whileTap={{ scale: 0.94 }}
         onClick={onRetry}
-        className="inline-flex items-center gap-2 bg-[#E50914] hover:bg-[#B20710] text-white font-semibold px-6 py-2.5 rounded-[4px] cursor-pointer transition-colors"
+        className="inline-flex items-center gap-2 bg-[#E50914] hover:bg-[#B20710] text-white font-semibold px-6 py-2.5 rounded-[6px] cursor-pointer transition-colors"
       >
         <RotateCcw className="w-4 h-4" />
         <span>Reintentar</span>
-      </button>
+      </motion.button>
     </section>
   );
 }

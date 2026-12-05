@@ -9,9 +9,23 @@
   body {
     background-color: #141414;
     color: #ffffff;
-    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     overflow-x: hidden;
   }
+
+  h1,
+  h2,
+  h3 {
+    font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+    letter-spacing: -0.025em;
+  }
+}
+
+.font-display {
+  font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+  letter-spacing: -0.025em;
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -24,7 +38,24 @@
 }
 
 .netflix-title-shadow {
-  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+}
+
+.carousel-edge-mask {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 3.5%,
+    black 96.5%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 3.5%,
+    black 96.5%,
+    transparent 100%
+  );
 }
 
 input[type='search']::-webkit-search-cancel-button {
@@ -59,15 +90,15 @@ input[type='search']::-webkit-search-cancel-button {
 }
 
 .netflix-shimmer {
-  background-color: #222222;
+  background-color: #1f1f1f;
   background-image: linear-gradient(
-    110deg,
-    #222222 25%,
-    #2f2f2f 38%,
-    #222222 55%
+    115deg,
+    rgba(255, 255, 255, 0) 20%,
+    rgba(255, 255, 255, 0.06) 46%,
+    rgba(255, 255, 255, 0) 72%
   );
   background-size: 200% 100%;
-  animation: netflix-shimmer 1.4s linear infinite;
+  animation: netflix-shimmer 1.55s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

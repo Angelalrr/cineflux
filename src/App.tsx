@@ -15,6 +15,7 @@ import {
   fetchTopRatedSeries,
   fetchTrendingAll,
   fetchUpcomingMovies,
+  getImageUrl,
   searchHybrid,
   type GenreCatalog,
   type PersonalizedCatalogBundle,
@@ -25,6 +26,12 @@ import { useMyList } from './hooks/useMyList';
 import { useProfiles } from './hooks/useProfiles';
 import { useReminders } from './hooks/useReminders';
 import { useWatchProgress } from './hooks/useWatchProgress';
+import { castService } from './services/castService';
+import {
+  DEFAULT_AMBIENT_RGB,
+  formatAmbientRgba,
+  type AmbientRgb,
+} from './utils/ambientColor';
 import { getMediaTitle, inferMediaType } from './utils/mediaHelpers';
 import {
   buildRelatedSearchSuggestions,
@@ -39,6 +46,7 @@ import { HeroBillboard, HeroErrorState } from './components/HeroBillboard';
 import { RowCarousel } from './components/RowCarousel';
 import { CatalogGridView } from './components/CatalogGridView';
 import { InfiniteCatalogGrid } from './components/InfiniteCatalogGrid';
+import { MyCinefluxHub } from './components/MyCinefluxHub';
 import { NovedadesPopularView } from './components/NovedadesPopularView';
 import { DetailModal } from './components/DetailModal';
 import { TrailerModal } from './components/TrailerModal';
@@ -153,6 +161,101 @@ function buildGenreQueue(
   return interleaved;
 }
 
+interface SectionSeedBuffer {
+  dynamicRows: DynamicGenreRow[];
+  genreCursor: number;
+  exploreItems: MediaItem[];
+  explorePage: number;
+  exploreHasMore: boolean;
+}
+
+const PRELOAD_GENRE_ROW_COUNT = 6;
+const PRELOAD_EXPLORE_PAGES = [1, 2, 3] as const;
+
+async function fetchExplorePageBundle(
+  section: NavSection,
+  page: number,
+  kidsMode: boolean
+): Promise<{ items: MediaItem[]; hasMore: boolean }> {
+  if (section === 'series') {
+    const res = await fetchDiscoverPage('tv', page, kidsMode);
+    return { items: res.items, hasMore: page < res.totalPages };
+  }
+  if (section === 'peliculas') {
+    const res = await fetchDiscoverPage('movie', page, kidsMode);
+    return { items: res.items, hasMore: page < res.totalPages };
+  }
+  const [movieRes, tvRes] = await Promise.all([
+    fetchDiscoverPage('movie', page, kidsMode),
+    fetchDiscoverPage('tv', page, kidsMode),
+  ]);
+  const combined: MediaItem[] = [];
+  const maxLen = Math.max(movieRes.items.length, tvRes.items.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    if (movieRes.items[i]) combined.push(movieRes.items[i]);
+    if (tvRes.items[i]) combined.push(tvRes.items[i]);
+  }
+  return {
+    items: combined,
+    hasMore: page < Math.max(movieRes.totalPages, tvRes.totalPages),
+  };
+}
+
+async function fetchSectionSeedBundle(
+  section: NavSection,
+  genres: GenreCatalog,
+  kidsMode: boolean
+): Promise<SectionSeedBuffer> {
+  const queue = buildGenreQueue(section, genres, kidsMode);
+  const initialGenreEntries = queue.slice(0, PRELOAD_GENRE_ROW_COUNT);
+
+  const [genreSettled, exploreSettled] = await Promise.all([
+    Promise.allSettled(
+      initialGenreEntries.map(async (entry) => ({
+        key: entry.key,
+        title: entry.title,
+        items: await fetchDiscoverByGenre(entry.mediaType, entry.genreId, 1, kidsMode),
+      }))
+    ),
+    Promise.allSettled(
+      PRELOAD_EXPLORE_PAGES.map((page) =>
+        fetchExplorePageBundle(section, page, kidsMode)
+      )
+    ),
+  ]);
+
+  const dynamicRows: DynamicGenreRow[] = [];
+  for (const res of genreSettled) {
+    if (res.status === 'fulfilled' && res.value.items.length > 0) {
+      dynamicRows.push(res.value);
+    }
+  }
+
+  const seen = new Set<string>();
+  const exploreItems: MediaItem[] = [];
+  let hasMore = false;
+  for (const res of exploreSettled) {
+    if (res.status === 'fulfilled') {
+      hasMore = res.value.hasMore;
+      for (const item of res.value.items) {
+        const key = `${inferMediaType(item)}-${item.id}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          exploreItems.push(item);
+        }
+      }
+    }
+  }
+
+  return {
+    dynamicRows,
+    genreCursor: initialGenreEntries.length,
+    exploreItems,
+    explorePage: PRELOAD_EXPLORE_PAGES.length + 1,
+    exploreHasMore: hasMore,
+  };
+}
+
 export default function App() {
   const [showSplash, setShowSplash] = useState(() => {
     if (typeof window === 'undefined') return false;
@@ -174,12 +277,15 @@ export default function App() {
     useState<Profile | null>(null);
 
   const [activeSection, setActiveSection] = useState<NavSection>('inicio');
+  const [heroAmbientRgb, setHeroAmbientRgb] = useState<AmbientRgb>(
+    DEFAULT_AMBIENT_RGB
+  );
   const [catalog, setCatalog] = useState<HomeCatalogState>(EMPTY_CATALOG);
   const [genreCatalog, setGenreCatalog] = useState<GenreCatalog | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
-  // Infinite Scroll State
+  // Infinite Scroll & Preload Buffer State
   const [dynamicRows, setDynamicRows] = useState<DynamicGenreRow[]>([]);
   const [genreCursor, setGenreCursor] = useState(0);
   const [exploreItems, setExploreItems] = useState<MediaItem[]>([]);
@@ -189,6 +295,9 @@ export default function App() {
   const loadingInfiniteRef = useRef(false);
   const infiniteSentinelRef = useRef<HTMLDivElement>(null);
   const exploreSeenKeysRef = useRef<Set<string>>(new Set());
+  const sectionPreloadCacheRef = useRef<Map<string, SectionSeedBuffer>>(
+    new Map()
+  );
 
   // Search State
   const [isMuted, setIsMuted] = useState(true);
@@ -209,6 +318,15 @@ export default function App() {
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const [castDeviceName, setCastDeviceName] = useState<string | null>(
+    () => castService.getSnapshot().deviceName
+  );
+
+  useEffect(() => {
+    return castService.subscribe((snap) => {
+      setCastDeviceName(snap.isConnected ? snap.deviceName || 'Televisor' : null);
+    });
+  }, []);
 
   const { myList, isInMyList, toggleMyList } = useMyList(
     activeProfile?.id ?? null
@@ -257,6 +375,17 @@ export default function App() {
     localPoolRef.current = localCatalogPool;
   }, [localCatalogPool]);
 
+  const applySeedBufferToState = useCallback((seed: SectionSeedBuffer) => {
+    setDynamicRows(seed.dynamicRows);
+    setGenreCursor(seed.genreCursor);
+    setExploreItems(seed.exploreItems);
+    setExplorePage(seed.explorePage);
+    setExploreHasMore(seed.exploreHasMore);
+    exploreSeenKeysRef.current = new Set(
+      seed.exploreItems.map((item) => `${inferMediaType(item)}-${item.id}`)
+    );
+  }, []);
+
   const loadCatalog = useCallback(async () => {
     setLoading(true);
     setError(false);
@@ -293,6 +422,9 @@ export default function App() {
 
       setGenreCatalog(genres);
 
+      // Aggressive parallel startup preloading: 12+ rows + 3 pages of Explore catalog ready immediately
+      const homeSeedPromise = fetchSectionSeedBundle('inicio', genres, kidsMode);
+
       if (kidsMode && kidsHighlights) {
         setCatalog({
           trending: [
@@ -321,12 +453,33 @@ export default function App() {
           personalized,
         });
       }
+
+      const homeSeed = await homeSeedPromise;
+      sectionPreloadCacheRef.current.set(`inicio-${kidsMode}`, homeSeed);
+      applySeedBufferToState(homeSeed);
+
+      // Warm Series & Películas caches quietly in the background
+      const warmOtherSections = () => {
+        void Promise.allSettled([
+          fetchSectionSeedBundle('series', genres, kidsMode).then((buf) => {
+            sectionPreloadCacheRef.current.set(`series-${kidsMode}`, buf);
+          }),
+          fetchSectionSeedBundle('peliculas', genres, kidsMode).then((buf) => {
+            sectionPreloadCacheRef.current.set(`peliculas-${kidsMode}`, buf);
+          }),
+        ]);
+      };
+      if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(warmOtherSections);
+      } else {
+        globalThis.setTimeout(warmOtherSections, 350);
+      }
     } catch {
       setError(true);
     } finally {
       setLoading(false);
     }
-  }, [favoriteGenresKey, kidsMode]);
+  }, [applySeedBufferToState, favoriteGenresKey, kidsMode]);
 
   useEffect(() => {
     loadCatalog();
@@ -340,17 +493,52 @@ export default function App() {
     };
   }, []);
 
-  // Reset infinite scroll buffers when switching sections or profile kids mode
+  // Hydrate or aggressively preload section buffer when switching sections / kidsMode
   useEffect(() => {
+    if (
+      !genreCatalog ||
+      activeSection === 'mi-lista' ||
+      activeSection === 'novedades'
+    ) {
+      return;
+    }
+
+    const cacheKey = `${activeSection}-${kidsMode}`;
+    const cached = sectionPreloadCacheRef.current.get(cacheKey);
+    if (cached) {
+      applySeedBufferToState(cached);
+      loadingInfiniteRef.current = false;
+      setLoadingInfinite(false);
+      return;
+    }
+
+    let cancelled = false;
     setDynamicRows([]);
     setGenreCursor(0);
     setExploreItems([]);
     setExplorePage(1);
     setExploreHasMore(true);
     exploreSeenKeysRef.current.clear();
-    loadingInfiniteRef.current = false;
-    setLoadingInfinite(false);
-  }, [activeSection, activeProfile?.id, kidsMode]);
+    loadingInfiniteRef.current = true;
+    setLoadingInfinite(true);
+
+    fetchSectionSeedBundle(activeSection, genreCatalog, kidsMode)
+      .then((seed) => {
+        if (cancelled) return;
+        sectionPreloadCacheRef.current.set(cacheKey, seed);
+        applySeedBufferToState(seed);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          loadingInfiniteRef.current = false;
+          setLoadingInfinite(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, activeProfile?.id, applySeedBufferToState, genreCatalog, kidsMode]);
 
   const genreQueue = useMemo(
     () => buildGenreQueue(activeSection, genreCatalog, kidsMode),
@@ -399,29 +587,11 @@ export default function App() {
         setGenreCursor((prev) => prev + batch.length);
       } else if (exploreHasMore) {
         const page = explorePage;
-        const incoming: MediaItem[] = [];
-        let more = false;
-
-        if (activeSection === 'series') {
-          const res = await fetchDiscoverPage('tv', page, kidsMode);
-          incoming.push(...res.items);
-          more = page < res.totalPages;
-        } else if (activeSection === 'peliculas') {
-          const res = await fetchDiscoverPage('movie', page, kidsMode);
-          incoming.push(...res.items);
-          more = page < res.totalPages;
-        } else {
-          const [movieRes, tvRes] = await Promise.all([
-            fetchDiscoverPage('movie', page, kidsMode),
-            fetchDiscoverPage('tv', page, kidsMode),
-          ]);
-          const maxLen = Math.max(movieRes.items.length, tvRes.items.length);
-          for (let i = 0; i < maxLen; i += 1) {
-            if (movieRes.items[i]) incoming.push(movieRes.items[i]);
-            if (tvRes.items[i]) incoming.push(tvRes.items[i]);
-          }
-          more = page < Math.max(movieRes.totalPages, tvRes.totalPages);
-        }
+        const { items: incoming, hasMore: more } = await fetchExplorePageBundle(
+          activeSection,
+          page,
+          kidsMode
+        );
 
         const uniqueIncoming: MediaItem[] = [];
         for (const item of incoming) {
@@ -459,7 +629,55 @@ export default function App() {
     searchQuery,
   ]);
 
-  // IntersectionObserver on 400px sentinel
+  // Background idle prefetch for next batch & next Explore page
+  useEffect(() => {
+    if (
+      !activeProfile ||
+      loading ||
+      loadingInfinite ||
+      !genreCatalog ||
+      activeSection === 'mi-lista' ||
+      activeSection === 'novedades' ||
+      searchQuery.trim()
+    ) {
+      return;
+    }
+
+    const prefetchUpcoming = () => {
+      if (genreCursor < genreQueue.length) {
+        const nextEntries = genreQueue.slice(genreCursor, genreCursor + 2);
+        nextEntries.forEach((entry) => {
+          void fetchDiscoverByGenre(entry.mediaType, entry.genreId, 1, kidsMode);
+        });
+      } else if (exploreHasMore) {
+        void fetchExplorePageBundle(activeSection, explorePage, kidsMode);
+      }
+    };
+
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(prefetchUpcoming);
+      return () => {
+        window.cancelIdleCallback?.(id);
+      };
+    }
+
+    const timer = globalThis.setTimeout(prefetchUpcoming, 280);
+    return () => globalThis.clearTimeout(timer);
+  }, [
+    activeProfile,
+    activeSection,
+    exploreHasMore,
+    explorePage,
+    genreCatalog,
+    genreCursor,
+    genreQueue,
+    kidsMode,
+    loading,
+    loadingInfinite,
+    searchQuery,
+  ]);
+
+  // Predictive IntersectionObserver 2 screens ahead (rootMargin: 1600px 0px)
   useEffect(() => {
     const node = infiniteSentinelRef.current;
     if (
@@ -480,7 +698,7 @@ export default function App() {
           void loadNextInfiniteBatch();
         }
       },
-      { rootMargin: '400px' }
+      { rootMargin: '1600px 0px' }
     );
 
     observer.observe(node);
@@ -857,6 +1075,10 @@ export default function App() {
             >
               <WhoIsWatching
                 profiles={profiles}
+                heroBackdropUrl={getImageUrl(
+                  catalog.trending[0]?.backdrop_path,
+                  'w1280'
+                )}
                 initialManageMode={managingProfilesOverlay}
                 onSelectProfile={handleSelectProfile}
                 onSaveProfile={saveProfile}
@@ -889,6 +1111,15 @@ export default function App() {
                 onSwitchProfile={handleSwitchProfileFromNavbar}
                 onManageProfiles={() => setManagingProfilesOverlay(true)}
                 onShufflePlay={() => launchShufflePlayback(false)}
+                castDeviceName={castDeviceName}
+                onCastBadgeClick={() => {
+                  if (continueWatchingItems[0]) {
+                    handlePlay(continueWatchingItems[0]);
+                  } else {
+                    castService.disconnect();
+                    showToast('Transmisión en TV detenida');
+                  }
+                }}
                 onSignOut={() => {
                   setSearchQuery('');
                   setManagingProfilesOverlay(false);
@@ -936,16 +1167,23 @@ export default function App() {
                       animate="animate"
                       exit="exit"
                     >
-                      <CatalogGridView
-                        title="Mi lista"
-                        subtitle={`Títulos guardados en el perfil de ${activeProfile.name}`}
-                        items={myList}
-                        loading={false}
-                        emptyTitle="Tu lista está vacía"
-                        emptyDescription="Agrega series o películas usando el botón + en cualquier título del catálogo."
+                      <MyCinefluxHub
+                        profile={activeProfile}
+                        myList={myList}
+                        continueWatchingItems={continueWatchingItems}
+                        progressMap={progressMap}
+                        reminderKeys={reminderKeys}
+                        catalogPool={localCatalogPool}
+                        recommendedItems={
+                          catalog.personalized.recommended.length > 0
+                            ? catalog.personalized.recommended
+                            : catalog.trending
+                        }
                         genreMap={genreMap}
                         isInMyList={isInMyList}
                         onToggleMyList={handleToggleMyList}
+                        onToggleReminder={handleToggleReminder}
+                        onRemoveProgress={removeProgress}
                         onPlay={handlePlay}
                         onMoreInfo={handleMoreInfo}
                         onOpenEpisodes={handleOpenEpisodes}
@@ -988,7 +1226,24 @@ export default function App() {
                       initial="initial"
                       animate="animate"
                       exit="exit"
+                      className="relative"
                     >
+                      {/* Extended Soft Ambient Backdrop Behind Hero & Top Rows */}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-[65vh] inset-x-0 h-[560px] z-0"
+                        style={{
+                          transition: 'background 1.2s ease',
+                          background: `radial-gradient(ellipse 85% 65% at 50% 0%, ${formatAmbientRgba(
+                            heroAmbientRgb,
+                            0.18
+                          )} 0%, ${formatAmbientRgba(
+                            heroAmbientRgb,
+                            0.06
+                          )} 45%, #141414 88%)`,
+                        }}
+                      />
+
                       <HeroBillboard
                         items={heroItems}
                         loading={loading}
@@ -996,6 +1251,7 @@ export default function App() {
                         onToggleMute={handleToggleMute}
                         pauseAutoSlide={anyModalOpen}
                         autoplayPreviews={activeProfile.autoplayPreviews}
+                        onAmbientColorChange={setHeroAmbientRgb}
                         onPlay={handlePlay}
                         onMoreInfo={handleMoreInfo}
                       />

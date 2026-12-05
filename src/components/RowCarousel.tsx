@@ -51,7 +51,10 @@ function RowCarouselBase({
       setActivePage(0);
       return;
     }
-    const pages = Math.max(2, Math.min(6, Math.ceil(el.scrollWidth / (el.clientWidth * 0.85))));
+    const pages = Math.max(
+      2,
+      Math.min(6, Math.ceil(el.scrollWidth / (el.clientWidth * 0.85)))
+    );
     const ratio = el.scrollLeft / maxScroll;
     const current = Math.min(pages - 1, Math.round(ratio * (pages - 1)));
     setTotalPages(pages);
@@ -88,7 +91,7 @@ function RowCarouselBase({
     >
       {/* Row Header + Pagination Indicator Bars */}
       <div className="px-[4%] flex items-end justify-between mb-2.5">
-        <h2 className="text-[17px] md:text-[20px] font-bold text-[#E5E5E5] group-hover/row:text-white transition-colors tracking-[-0.01em]">
+        <h2 className="text-[17px] md:text-[20px] font-bold text-[#E5E5E5] group-hover/row:text-white transition-colors tracking-[-0.02em]">
           {title}
         </h2>
 
@@ -110,27 +113,29 @@ function RowCarouselBase({
       </div>
 
       <div className="relative">
-        {/* Left Scroll Arrow */}
-        <button
+        {/* Left Scroll Gradient Arrow */}
+        <motion.button
           type="button"
+          whileHover={{ scale: 1.03 }}
+          whileTap={{ scale: 0.94 }}
           onClick={() => handleScroll('left')}
           aria-label={`Desplazar ${title} a la izquierda`}
-          className="hidden md:flex items-center justify-center absolute left-0 top-0 bottom-0 w-[4%] min-w-[44px] z-30 bg-black/50 hover:bg-black/75 text-white opacity-0 group-hover/row:opacity-100 transition-opacity duration-200 cursor-pointer rounded-r-[4px] group/arrow"
+          className="hidden md:flex items-center justify-center absolute left-0 top-0 bottom-0 w-[4.5%] min-w-[48px] z-30 bg-gradient-to-r from-[#141414]/90 via-[#141414]/45 to-transparent text-white/85 hover:text-white opacity-0 group-hover/row:opacity-100 transition-opacity duration-200 cursor-pointer group/arrow"
         >
-          <ChevronLeft className="w-8 h-8 transition-transform duration-150 group-hover/arrow:scale-125" />
-        </button>
+          <ChevronLeft className="w-8 h-8 transition-transform duration-150 group-hover/arrow:scale-125 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]" />
+        </motion.button>
 
-        {/* Scroll Track */}
+        {/* Scroll Track with horizontal edge mask */}
         <div
           ref={trackRef}
           onScroll={updatePagination}
-          className="flex items-stretch gap-2 md:gap-2.5 overflow-x-auto no-scrollbar px-[4%] py-28 -my-28 scroll-smooth"
+          className="flex items-stretch gap-2 md:gap-2.5 overflow-x-auto no-scrollbar px-[4%] py-28 -my-28 scroll-smooth carousel-edge-mask"
         >
           {loading
             ? Array.from({ length: skeletonCount }).map((_, idx) => (
                 <div
                   key={idx}
-                  className={`shrink-0 rounded-[4px] netflix-shimmer ${
+                  className={`shrink-0 rounded-[8px] netflix-shimmer ${
                     isPortrait
                       ? 'w-[155px] sm:w-[175px] md:w-[196px] aspect-[2/3]'
                       : 'w-[215px] sm:w-[235px] md:w-[260px] aspect-video'
@@ -164,15 +169,17 @@ function RowCarouselBase({
               })}
         </div>
 
-        {/* Right Scroll Arrow */}
-        <button
+        {/* Right Scroll Gradient Arrow */}
+        <motion.button
           type="button"
+          whileHover={{ scale: 1.03 }}
+          whileTap={{ scale: 0.94 }}
           onClick={() => handleScroll('right')}
           aria-label={`Desplazar ${title} a la derecha`}
-          className="hidden md:flex items-center justify-center absolute right-0 top-0 bottom-0 w-[4%] min-w-[44px] z-30 bg-black/50 hover:bg-black/75 text-white opacity-0 group-hover/row:opacity-100 transition-opacity duration-200 cursor-pointer rounded-l-[4px] group/arrow"
+          className="hidden md:flex items-center justify-center absolute right-0 top-0 bottom-0 w-[4.5%] min-w-[48px] z-30 bg-gradient-to-l from-[#141414]/90 via-[#141414]/45 to-transparent text-white/85 hover:text-white opacity-0 group-hover/row:opacity-100 transition-opacity duration-200 cursor-pointer group/arrow"
         >
-          <ChevronRight className="w-8 h-8 transition-transform duration-150 group-hover/arrow:scale-125" />
-        </button>
+          <ChevronRight className="w-8 h-8 transition-transform duration-150 group-hover/arrow:scale-125 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]" />
+        </motion.button>
       </div>
     </motion.section>
   );

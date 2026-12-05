@@ -33,6 +33,12 @@ import {
   getImageUrl,
 } from '../services/tmdb';
 import {
+  extractDominantColor,
+  formatAmbientRgba,
+  getFallbackAmbientColor,
+  type AmbientRgb,
+} from '../utils/ambientColor';
+import {
   computeMatchScore,
   formatRuntime,
   getAgeRating,
@@ -94,6 +100,9 @@ export function DetailModal({
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [personDetails, setPersonDetails] = useState<PersonDetails | null>(null);
   const [loadingPerson, setLoadingPerson] = useState(false);
+  const [ambientRgb, setAmbientRgb] = useState<AmbientRgb>(() =>
+    getFallbackAmbientColor(item.genre_ids)
+  );
 
   const episodesSectionRef = useRef<HTMLDivElement>(null);
 
@@ -103,6 +112,19 @@ export function DetailModal({
     setShowAllEpisodes(false);
     setCollection(null);
   }, [item.id, mediaType]);
+
+  useEffect(() => {
+    const fallback = getFallbackAmbientColor(item.genre_ids);
+    setAmbientRgb(fallback);
+    const sampleUrl = getImageUrl(item.backdrop_path || item.poster_path, 'w300');
+    let cancelled = false;
+    extractDominantColor(sampleUrl, item.genre_ids).then((rgb) => {
+      if (!cancelled) setAmbientRgb(rgb);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [item.id, item.backdrop_path, item.poster_path]);
 
   useEffect(() => {
     if (initialScrollToEpisodes && mediaType === 'tv' && !selectedPersonId) {
@@ -401,14 +423,27 @@ export function DetailModal({
       onClick={onClose}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm overflow-y-auto px-4 py-8 md:py-12 flex justify-center items-start"
     >
-      <motion.div
-        initial={{ opacity: 0, scale: 0.92, y: 20 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.94, y: 12 }}
-        transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-        onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-[860px] bg-[#181818] rounded-[6px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.9)] will-change-transform"
-      >
+      <div className="relative w-full max-w-[860px]">
+        {/* Ambilight Soft Halo Behind Modal */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-6 rounded-[24px] blur-[90px] opacity-35 transition-colors duration-700"
+          style={{
+            background: `radial-gradient(ellipse 80% 55% at 50% 18%, ${formatAmbientRgba(
+              ambientRgb,
+              0.95
+            )}, transparent 75%)`,
+          }}
+        />
+
+        <motion.div
+          initial={{ opacity: 0, scale: 0.92, y: 20 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.94, y: 12 }}
+          transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+          onClick={(e) => e.stopPropagation()}
+          className="relative w-full bg-[#181818] rounded-[8px] ring-1 ring-white/15 overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.92)] will-change-transform"
+        >
         {selectedPersonId ? (
           /* Nested Person Bio & Filmography View */
           <div className="p-6 md:p-10 space-y-6">
@@ -618,6 +653,7 @@ export function DetailModal({
                     mediaType={mediaType}
                     title={title}
                     as="h2"
+                    wrapperClassName="min-h-[85px] md:min-h-[120px] flex items-end"
                     logoClassName="max-h-[86px] sm:max-h-[116px] w-auto max-w-[270px] sm:max-w-[360px] object-contain object-left drop-shadow-[0_4px_14px_rgba(0,0,0,0.85)]"
                     fallbackClassName="text-[26px] sm:text-[34px] md:text-[42px] font-extrabold text-white leading-tight netflix-title-shadow text-balance"
                   />
@@ -626,9 +662,11 @@ export function DetailModal({
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <motion.button
                     type="button"
+                    whileHover={{ scale: 1.04 }}
                     whileTap={{ scale: 0.94 }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 24 }}
                     onClick={handlePrimaryPlay}
-                    className="inline-flex items-center gap-2 bg-white hover:bg-white/85 text-black font-bold text-[15px] px-6 py-2 rounded-[4px] cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-2 bg-white hover:bg-white/90 text-black font-bold text-[15px] px-6 py-2 rounded-[6px] cursor-pointer transition-colors"
                   >
                     <Play className="w-4 h-4 fill-black text-black" />
                     <span>{primaryPlayLabel}</span>
@@ -637,14 +675,16 @@ export function DetailModal({
                   {mediaType === 'tv' && (
                     <motion.button
                       type="button"
+                      whileHover={{ scale: 1.04 }}
                       whileTap={{ scale: 0.94 }}
+                      transition={{ type: 'spring', stiffness: 420, damping: 24 }}
                       onClick={() =>
                         episodesSectionRef.current?.scrollIntoView({
                           behavior: 'smooth',
                           block: 'start',
                         })
                       }
-                      className="inline-flex items-center gap-2 bg-[#2A2A2A]/85 hover:bg-[#3A3A3A] border border-white/30 text-white font-semibold text-[14px] px-4 py-2 rounded-[4px] cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-2 bg-[#2A2A2A]/85 hover:bg-[#3A3A3A] ring-1 ring-white/25 text-white font-semibold text-[14px] px-4 py-2 rounded-[6px] cursor-pointer transition-colors"
                     >
                       <ListVideo className="w-4 h-4" />
                       <span>Episodios</span>
@@ -653,9 +693,11 @@ export function DetailModal({
 
                   <motion.button
                     type="button"
+                    whileHover={{ scale: 1.04 }}
                     whileTap={{ scale: 0.94 }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 24 }}
                     onClick={() => onPlayTrailer(item)}
-                    className="inline-flex items-center gap-2 bg-[#2A2A2A]/85 hover:bg-[#3A3A3A] border border-white/30 text-white font-semibold text-[14px] px-4 py-2 rounded-[4px] cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-2 bg-[#2A2A2A]/85 hover:bg-[#3A3A3A] ring-1 ring-white/25 text-white font-semibold text-[14px] px-4 py-2 rounded-[6px] cursor-pointer transition-colors"
                   >
                     <Film className="w-4 h-4" />
                     <span>Ver Tráiler</span>
@@ -894,7 +936,7 @@ export function DetailModal({
                 ) : (
                   <div className="relative">
                     <div>
-                      {visibleEpisodes.map((ep) => {
+                      {visibleEpisodes.map((ep, epIdx) => {
                         const stillUrl =
                           getImageUrl(ep.still_path, 'w300') || backdropUrl;
                         const epProgress =
@@ -902,9 +944,17 @@ export function DetailModal({
                             getEpisodeKey(selectedSeason, ep.episode_number)
                           ];
                         return (
-                          <button
+                          <motion.button
                             key={ep.id}
                             type="button"
+                            initial={{ opacity: 0, y: 12 }}
+                            whileInView={{ opacity: 1, y: 0 }}
+                            viewport={{ once: true, amount: 0.1 }}
+                            transition={{
+                              duration: 0.28,
+                              delay: epIdx < 6 ? epIdx * 0.03 : 0,
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
                             onClick={() =>
                               onPlay({
                                 item,
@@ -914,13 +964,13 @@ export function DetailModal({
                                 subtitle: `T${selectedSeason}:E${ep.episode_number} - ${ep.name}`,
                               })
                             }
-                            className="group w-full text-left p-4 border-b border-[#404040] rounded-[4px] hover:bg-[#333333]/60 transition-colors cursor-pointer flex flex-col sm:flex-row items-start sm:items-center gap-4"
+                            className="group w-full text-left p-4 border-b border-[#404040] rounded-[6px] hover:bg-[#333333]/60 transition-colors cursor-pointer flex flex-col sm:flex-row items-start sm:items-center gap-4"
                           >
                             <span className="hidden sm:inline-block w-8 text-center text-2xl font-normal text-[#D2D2D2] group-hover:text-white tabular-nums shrink-0">
                               {ep.episode_number}
                             </span>
 
-                            <div className="relative w-full sm:w-[130px] sm:h-[74px] aspect-video sm:aspect-auto rounded-[4px] overflow-hidden bg-[#2A2A2A] shrink-0">
+                            <div className="relative w-full sm:w-[130px] sm:h-[74px] aspect-video sm:aspect-auto rounded-[6px] overflow-hidden bg-[#2A2A2A] shrink-0">
                               {stillUrl && (
                                 <img
                                   src={stillUrl}
@@ -951,7 +1001,7 @@ export function DetailModal({
                             <div className="flex-1 min-w-0 space-y-1">
                               <div className="flex items-baseline justify-between gap-2">
                                 <h4 className="text-[15px] font-bold text-white truncate">
-                                  <span className="sm:hidden text-[#D2D2D2] mr-1.5">
+                                  <span className="sm:hidden text-[#D2D2D2] mr-1.5 tabular-nums">
                                     {ep.episode_number}.
                                   </span>
                                   {ep.name}
@@ -966,7 +1016,7 @@ export function DetailModal({
                                 {ep.overview || 'Sinopsis no disponible.'}
                               </p>
                             </div>
-                          </button>
+                          </motion.button>
                         );
                       })}
                     </div>
@@ -1127,7 +1177,8 @@ export function DetailModal({
             )}
           </>
         )}
-      </motion.div>
+        </motion.div>
+      </div>
     </motion.div>
   );
 }
